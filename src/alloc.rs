@@ -1947,7 +1947,10 @@ pub fn is_in_heap_region(p: *const u8) -> bool {
 pub fn collect(force: bool) {
     let h = my_heap();
     if h.is_null() {
-        return; // heapless thread: nothing to collect
+        if force {
+            let _ = crate::init::abandoned_reclaim_empty();
+        }
+        return; // heapless thread: nothing local to collect
     }
     // SAFETY: own heap.
     unsafe { (*h).collect(force) };

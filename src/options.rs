@@ -183,6 +183,10 @@ mod split64 {
 /// Number of options (== `_mi_option_last` in v2.4.5).
 pub const OPTION_COUNT: usize = 38;
 
+/// Index of `abandoned_page_purge` in [`OPTION_NAMES`].
+pub const ABANDONED_PAGE_PURGE: usize = 12;
+const _: () = assert!(ABANDONED_PAGE_PURGE < OPTION_COUNT);
+
 /// Index of `generic_collect` in [`OPTION_NAMES`] — how many trips of the
 /// allocator's generic (slow) path go by between automatic collects.
 ///
@@ -305,10 +309,10 @@ const DEFAULTS: [i64; OPTION_COUNT] = [
     // abandoned_page_purge defaults ON (upstream does the same). An abandoned
     // segment has no owner to reuse its pages, so holding them resident buys
     // nothing and costs 32 MiB a time — the RSS tail measured against mimalloc.
-    0,
-    0,
-    0,
-    1,         // deprecated x3 / abandoned_page_purge(1)
+    0,         // deprecated_segment_cache
+    0,         // deprecated_page_reset
+    1,         // abandoned_page_purge(1)
+    0,         // deprecated_segment_reset
     1,         // eager_commit_delay
     -1,        // purge_delay: v1 ships purging OPT-IN (see LEDGER M8 open defect)
     0,         // use_numa_nodes

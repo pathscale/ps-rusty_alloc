@@ -1261,7 +1261,7 @@ fn abandoned_push(seg: *mut Segment, sp: usize) {
     // touched stays resident for an unbounded time and nothing can reuse it.
     // Done here, before publishing to the list, because this is the last
     // instant the caller still exclusively owns the segment.
-    if crate::options::is_enabled(30) {
+    if crate::options::is_enabled(crate::options::ABANDONED_PAGE_PURGE) {
         // SAFETY: still owned by the dying thread; free spans hold no live
         // blocks, and each purged span is marked so reuse re-commits it.
         unsafe { crate::segment::purge_free_spans(seg) };
@@ -1308,4 +1308,134 @@ pub fn abandoned_pop() -> *mut Segment {
     }
     abandoned_unlock();
     seg
+}
+
+/// Drain `xfree` on every abandoned segment in the caller's subprocess,
+/// retire and purge spans whose blocks were all freed while abandoned, release
+/// completely empty segments (`segment_free` / `huge_free` -> `budget::release`),
+/// and re-queue segments that still hold live blocks. Returns segments released.
+pub(crate) fn abandoned_reclaim_empty() -> usize {
+    if crate::ONE_THREAD {
+        return 0;
+    }
+    let sp = my_subproc();
+    if sp >= MAX_SUBPROCS || ABANDONED_HEADS[sp].load(Ordering::Acquire).is_null() {
+        return 0;
+    }
+    abandoned_lock();
+    let mut seg = ABANDONED_HEADS[sp].swap(ptr::null_mut(), Ordering::AcqRel);
+    let mut taken = 0usize;
+    // SAFETY: `abandoned_lock` gives exclusive access to the stolen chain.
+    unsafe {
+        let mut cur = seg;
+        while !cur.is_null() {
+            taken += 1;
+            cur = (*cur).next;
+        }
+    }
+    if taken > 0 {
+        ABANDONED_COUNT.fetch_sub(taken, Ordering::Relaxed);
+    }
+    abandoned_unlock();
+    if seg.is_null() {
+        return 0;
+    }
+
+    let mut freed = 0usize;
+    let mut keep_head: *mut Segment = ptr::null_mut();
+    let mut keep_tail: *mut Segment = ptr::null_mut();
+    let mut keep_count = 0usize;
+
+    // SAFETY: each stolen `seg` is off the abandoned list with `thread_id == 0`
+    // and live pages kept at `XFLAG_NEVER`, so concurrent `remote_free` keeps
+    // pushing to `xfree`.
+    unsafe {
+        while !seg.is_null() {
+            let next = (*seg).next;
+            (*seg).next = ptr::null_mut();
+            if (*seg).kind == segment::SegmentKind::Huge {
+                let pg: *mut crate::page::Page = &raw mut (*seg).pages[1];
+                let _ = page_collect(pg);
+                if (*pg).used == 0 {
+                    let _ = segment::huge_free(seg);
+                    freed += 1;
+                } else {
+                    if keep_head.is_null() {
+                        keep_head = seg;
+                    } else {
+                        (*keep_tail).next = seg;
+                    }
+                    keep_tail = seg;
+                    keep_count += 1;
+                }
+            } else {
+                let end = (*seg).next_free_slice as usize;
+                let base: *mut crate::page::Page = (&raw mut (*seg).pages).cast();
+                let mut idx = segment::HEADER_SLICES;
+                let mut slot = base.add(idx);
+                let mut any_live = false;
+                let mut any_dead = false;
+                while idx < end {
+                    let len = ((*slot).slice_count as usize).max(1);
+                    if (*slot).block_size > 0 {
+                        let _ = page_collect(slot);
+                        if (*slot).used == 0 {
+                            any_dead = true;
+                        } else {
+                            any_live = true;
+                        }
+                    }
+                    idx += len;
+                    slot = slot.wrapping_add(len);
+                }
+                if !any_live {
+                    (*seg).used_pages = 0;
+                    let _ = segment::segment_free(seg);
+                    freed += 1;
+                } else {
+                    if any_dead {
+                        let mut ridx = segment::HEADER_SLICES;
+                        while ridx < (*seg).next_free_slice as usize {
+                            let rslot: *mut crate::page::Page = &raw mut (*seg).pages[ridx];
+                            let len = ((*rslot).slice_count as usize).max(1);
+                            if (*rslot).block_size > 0 && (*rslot).used == 0 {
+                                let _ = segment::span_free(seg, rslot);
+                                ridx -= (*rslot).slice_offset as usize;
+                                continue;
+                            }
+                            ridx += len;
+                        }
+                    }
+                    if (*seg).used_pages == 0 {
+                        let _ = segment::segment_free(seg);
+                        freed += 1;
+                    } else {
+                        if crate::options::is_enabled(crate::options::ABANDONED_PAGE_PURGE) {
+                            segment::purge_free_spans(seg);
+                        }
+                        if keep_head.is_null() {
+                            keep_head = seg;
+                        } else {
+                            (*keep_tail).next = seg;
+                        }
+                        keep_tail = seg;
+                        keep_count += 1;
+                    }
+                }
+            }
+            seg = next;
+        }
+    }
+
+    if !keep_head.is_null() {
+        abandoned_lock();
+        // SAFETY: protected by `abandoned_lock`.
+        unsafe {
+            (*keep_tail).next = ABANDONED_HEADS[sp].load(Ordering::Relaxed);
+        }
+        ABANDONED_HEADS[sp].store(keep_head, Ordering::Relaxed);
+        ABANDONED_COUNT.fetch_add(keep_count, Ordering::Relaxed);
+        abandoned_unlock();
+    }
+    freed
 }

@@ -61,6 +61,7 @@ struct SegmentMid(
     bool,
     bool,
     bool,
+    bool,
     *mut Segment,
     *mut Page,
     [u32; SLICES_PER_SEGMENT],
@@ -108,6 +109,9 @@ pub struct Segment {
     /// the M8 P0. (OS-released memory is unmapped, so this only bites the
     /// arena path, which is exactly why "arenas off" was the one clean arm.)
     pub guarded: bool,
+    /// The never-carved bump region `[next_free_slice, SLICES_PER_SEGMENT)` was
+    /// purged back to the OS and credited from `budget::IN_USE`.
+    pub tail_purged: bool,
     /// Next segment in the owning heap's list (reused as the global
     /// abandoned-list link while abandoned).
     pub next: *mut Segment,
@@ -535,6 +539,7 @@ pub fn segment_alloc(arena_id: i32) -> Result<*mut Segment, PrimError> {
         (*seg).mem_is_zero = mem_zero;
         (*seg).purged_any = false;
         (*seg).guarded = false;
+        (*seg).tail_purged = false;
         (*seg).next = ptr::null_mut();
         (*seg).free_spans = ptr::null_mut();
     }
@@ -626,6 +631,7 @@ unsafe fn restore_for_reuse(seg: *mut Segment) -> bool {
         }
         (*seg).purged_any = false;
         (*seg).guarded = false;
+        (*seg).tail_purged = false;
         true
     }
 }
@@ -639,6 +645,33 @@ unsafe fn restore_for_reuse(seg: *mut Segment) -> bool {
 pub unsafe fn segment_free(seg: *mut Segment) -> Result<(), PrimError> {
     // SAFETY: the caller provides an empty, live published Normal segment.
     unsafe { segment_release(seg, true) }
+}
+
+/// Bytes of a published Normal segment still counted in `budget::IN_USE`
+/// (total reservation minus slices already credited when purged).
+///
+/// # Safety
+/// `seg` must be a live Normal segment exclusively held by the caller.
+unsafe fn remaining_charged_bytes(seg: *const Segment) -> usize {
+    // SAFETY: caller exclusively owns `seg`; free spans store credited slices in `reserved`.
+    unsafe {
+        let mut credited = 0usize;
+        let mut s = (*seg).free_spans;
+        while !s.is_null() {
+            credited += (*s).reserved as usize;
+            s = (*s).next;
+        }
+        if (*seg).tail_purged {
+            let max_slices = (*seg).total_size / SEGMENT_SLICE_SIZE;
+            let hw = (*seg).next_free_slice as usize;
+            if hw < max_slices {
+                credited += max_slices - hw;
+            }
+        }
+        let credited_bytes = credited * SEGMENT_SLICE_SIZE;
+        ra_debug_assert!(credited_bytes <= (*seg).total_size);
+        (*seg).total_size.saturating_sub(credited_bytes)
+    }
 }
 
 /// Release an initialized, empty Normal segment. Unpublished segments have
@@ -655,7 +688,7 @@ unsafe fn segment_release(seg: *mut Segment, published: bool) -> Result<(), Prim
                 #[cfg(feature = "audit_trace")]
                 crate::audit::check_altstack_unmap(seg.cast::<u8>(), (*seg).total_size);
                 segment_map::unregister(seg);
-                crate::budget::release((*seg).total_size);
+                crate::budget::release(remaining_charged_bytes(seg));
             }
         }
     // SAFETY: seg is live and empty per the contract.
@@ -794,6 +827,7 @@ unsafe fn span_mark_free(seg: *mut Segment, idx: usize, len: usize, from: usize)
         span_mark(seg, idx, len, from);
         let slot: *mut Page = &raw mut (*seg).pages[idx];
         (*slot).block_size = 0; // free marker
+        (*slot).reserved = 0;
         (*slot).prev = ptr::null_mut();
         (*slot).next = (*seg).free_spans;
         if !(*seg).free_spans.is_null() {
@@ -877,6 +911,10 @@ pub unsafe fn debug_validate_segment(seg: *mut Segment, where_: &str) {
                 );
                 ra_assert_eq!((*s).slice_offset, 0, "{where_}: free span {i} not a start");
                 ra_assert_eq!((*s).block_size, 0, "{where_}: free span {i} marked live");
+                ra_assert!(
+                    (*s).reserved as usize <= (*s).slice_count as usize,
+                    "{where_}: free span {i} credited > slice_count"
+                );
                 n += 1;
                 ra_assert!(
                     n <= SLICES_PER_SEGMENT,
@@ -939,13 +977,22 @@ pub unsafe fn span_alloc(seg: *mut Segment, slices: usize) -> (*mut Page, bool) 
                 // on the free list, still marked purged; null sends the
                 // caller to another segment, and a fresh one fails its own
                 // commit cleanly.
-                if !span_recommit(seg, idx, len) {
+                let was_purged = (*s).purged;
+                let credited = (*s).reserved as usize;
+                let rem_len = len - slices;
+                let rem_credited = credited.min(rem_len);
+                let need_take = credited - rem_credited;
+                if !span_recommit(seg, idx, slices, need_take) {
                     return (ptr::null_mut(), false);
                 }
                 span_list_remove(seg, s);
-                if len > slices {
+                (*s).purged = false;
+                (*s).reserved = 0;
+                if rem_len > 0 {
                     // The remainder starts at a new slice: re-mark all of it.
-                    span_mark_free(seg, idx + slices, len - slices, 1);
+                    span_mark_free(seg, idx + slices, rem_len, 1);
+                    (*seg).pages[idx + slices].purged = was_purged;
+                    (*seg).pages[idx + slices].reserved = rem_credited as u32;
                 }
                 // The FRONT of a free span: its interiors already point here.
                 span_mark(seg, idx, slices, slices);
@@ -958,6 +1005,20 @@ pub unsafe fn span_alloc(seg: *mut Segment, slices: usize) -> (*mut Page, bool) 
         let idx = (*seg).next_free_slice as usize;
         if idx + slices > SLICES_PER_SEGMENT {
             return (ptr::null_mut(), false);
+        }
+        if (*seg).tail_purged {
+            let bytes = slices * SEGMENT_SLICE_SIZE;
+            if !crate::budget::try_take(bytes) {
+                return (ptr::null_mut(), false);
+            }
+            if os::commit(page_area(seg, idx), bytes).is_err() {
+                crate::budget::release(bytes);
+                crate::stats::commit_failed();
+                return (ptr::null_mut(), false);
+            }
+            if idx + slices >= (*seg).total_size / SEGMENT_SLICE_SIZE {
+                (*seg).tail_purged = false;
+            }
         }
         // First carve of these slots in this tenancy: on a recycled chunk
         // they still hold the previous tenant's bytes (`scrub_recycled` left
@@ -1023,6 +1084,7 @@ pub unsafe fn span_free(seg: *mut Segment, page: *mut Page) -> bool {
         // `docs/plans/recommit-failure-ignored.md`, mechanism B. A spurious
         // flag costs only a re-commit of committed memory.
         let mut merged_purged = false;
+        let mut credited_slices = 0usize;
         let right = idx + len;
         if right < (*seg).next_free_slice as usize {
             let rslot: *mut Page = &raw mut (*seg).pages[right];
@@ -1031,6 +1093,9 @@ pub unsafe fn span_free(seg: *mut Segment, page: *mut Page) -> bool {
                 span_list_remove(seg, rslot);
                 len += (*rslot).slice_count as usize;
                 merged_purged |= (*rslot).purged;
+                credited_slices += (*rslot).reserved as usize;
+                (*rslot).purged = false;
+                (*rslot).reserved = 0;
             }
         }
         // Merge left: follow the left slot back to its span start.
@@ -1046,6 +1111,9 @@ pub unsafe fn span_free(seg: *mut Segment, page: *mut Page) -> bool {
                 len += idx - lstart_idx;
                 idx = lstart_idx;
                 merged_purged |= (*lstart).purged;
+                credited_slices += (*lstart).reserved as usize;
+                (*lstart).purged = false;
+                (*lstart).reserved = 0;
             }
         }
         // Re-mark only what does not already point to `idx`: with no left
@@ -1074,6 +1142,11 @@ pub unsafe fn span_free(seg: *mut Segment, page: *mut Page) -> bool {
             if os::purge(area, bytes, decommits).is_ok() {
                 (*seg).pages[idx].purged = true;
                 (*seg).purged_any = true;
+                let newly_purged = len.saturating_sub(credited_slices);
+                if newly_purged > 0 {
+                    crate::budget::release(newly_purged * SEGMENT_SLICE_SIZE);
+                }
+                (*seg).pages[idx].reserved = len as u32;
                 return true;
             }
         }
@@ -1083,6 +1156,7 @@ pub unsafe fn span_free(seg: *mut Segment, page: *mut Page) -> bool {
         if merged_purged {
             (*seg).pages[idx].purged = true;
         }
+        (*seg).pages[idx].reserved = credited_slices as u32;
         false
     }
 }
@@ -1109,47 +1183,74 @@ pub unsafe fn span_free(seg: *mut Segment, page: *mut Page) -> bool {
 /// `seg` must be a live Normal segment whose free-span list is stable — i.e.
 /// the caller still owns it, which is true right up to the abandon publish.
 pub unsafe fn purge_free_spans(seg: *mut Segment) {
-    // SAFETY: caller still owns the segment; free spans have no live blocks.
+    // SAFETY: caller still owns or exclusively holds the segment; free spans have no live blocks.
     unsafe {
+        if (*seg).kind != SegmentKind::Normal {
+            return;
+        }
         let decommits = crate::options::is_enabled(5); // purge_decommits
         let mut s = (*seg).free_spans;
         while !s.is_null() {
             let next = (*s).next;
-            if !(*s).purged {
+            let len = (*s).slice_count as usize;
+            let credited = (*s).reserved as usize;
+            if len > 0 && (!(*s).purged || credited < len) {
                 let idx = page_index(seg, s);
-                let len = (*s).slice_count as usize;
-                if len > 0 {
-                    let area = page_area(seg, idx);
-                    let bytes = len * SEGMENT_SLICE_SIZE;
-                    if os::purge(area, bytes, decommits).is_ok() {
-                        (*s).purged = true;
-                        (*seg).purged_any = true;
+                let area = page_area(seg, idx);
+                let bytes = len * SEGMENT_SLICE_SIZE;
+                if os::purge(area, bytes, decommits).is_ok() {
+                    (*s).purged = true;
+                    (*seg).purged_any = true;
+                    let newly_purged = len.saturating_sub(credited);
+                    if newly_purged > 0 {
+                        crate::budget::release(newly_purged * SEGMENT_SLICE_SIZE);
                     }
+                    (*s).reserved = len as u32;
                 }
             }
             s = next;
         }
+        if crate::budget::limit() != 0 && !(*seg).tail_purged {
+            let max_slices = (*seg).total_size / SEGMENT_SLICE_SIZE;
+            let hw = (*seg).next_free_slice as usize;
+            if hw < max_slices {
+                let area = page_area(seg, hw);
+                let bytes = (max_slices - hw) * SEGMENT_SLICE_SIZE;
+                if os::purge(area, bytes, decommits).is_ok() {
+                    (*seg).tail_purged = true;
+                    (*seg).purged_any = true;
+                    (*seg).mem_is_zero = false;
+                    crate::budget::release(bytes);
+                }
+            }
+        }
     }
 }
 
-/// Re-commit a span that was purged while free (no-op otherwise). Returns
-/// whether the span is backed. On failure the span stays marked purged, so
-/// nothing forgets that its memory is not there.
+/// Re-admit and re-commit the front `slices` of a free span starting at `idx`.
+/// Returns whether the carved prefix is budget-admitted and OS-backed. On
+/// failure the span on `free_spans` stays untouched and marked purged.
 ///
 /// # Safety
-/// `[idx, idx+len)` is a span of `seg` about to be handed to a caller.
-unsafe fn span_recommit(seg: *mut Segment, idx: usize, len: usize) -> bool {
+/// `[idx, idx+slices)` lies inside a free span of `seg` under the owner.
+unsafe fn span_recommit(seg: *mut Segment, idx: usize, slices: usize, need_take: usize) -> bool {
     // SAFETY: caller contract; range lies inside the segment reservation.
     unsafe {
+        let take_bytes = need_take * SEGMENT_SLICE_SIZE;
+        if take_bytes > 0 && !crate::budget::try_take(take_bytes) {
+            return false;
+        }
         if !(*seg).pages[idx].purged {
             return true;
         }
         let area = page_area(seg, idx);
-        if os::commit(area, len * SEGMENT_SLICE_SIZE).is_err() {
+        if os::commit(area, slices * SEGMENT_SLICE_SIZE).is_err() {
+            if take_bytes > 0 {
+                crate::budget::release(take_bytes);
+            }
             crate::stats::commit_failed();
             return false;
         }
-        (*seg).pages[idx].purged = false;
         true
     }
 }
@@ -1269,6 +1370,7 @@ pub(crate) fn huge_alloc_with_guard(
         (*seg).mem_is_zero = b.is_zero;
         (*seg).purged_any = false;
         (*seg).guarded = false;
+        (*seg).tail_purged = false;
         (*seg).next = ptr::null_mut();
         (*seg).free_spans = ptr::null_mut();
         let area = b.ptr.add(header);

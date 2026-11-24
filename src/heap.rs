@@ -913,9 +913,20 @@ impl Heap {
                 // an outlining decision whenever the function around it is
                 // restructured; the frequency that justified it is a property
                 // of the enclosing frame, not of this code.
+                page_collect_and_set_flag(p, XFLAG_DELAYED);
+                if !(*p).free.is_null() {
+                    page_set_flag(p, XFLAG_NORMAL);
+                    if p != (*q).first {
+                        queue_remove(q, p);
+                        queue_push_front(q, p);
+                    }
+                    self.update_direct(bin);
+                    let b = page_pop(p);
+                    self.stat_alloc();
+                    return (b, u8::from((*p).free_is_zero));
+                }
                 queue_remove(q, p);
                 (*p).flags.fetch_or(pflags::IN_FULL, Ordering::Relaxed);
-                page_set_flag(p, XFLAG_DELAYED);
                 queue_push_front(&raw mut self.pages[BIN_FULL], p);
                 p = next;
             }
@@ -1623,11 +1634,11 @@ impl Heap {
         unsafe { self.collect_inner(true, false) }
     }
 
+    /// Retire the per-heap `large_cache` span if present.
+    ///
     /// # Safety
-    /// Owner thread; `reclaim` only when this heap will REMAIN live.
-    unsafe fn collect_inner(&mut self, _force: bool, reclaim: bool) {
-        // Hand the cached large span back first, so a collect leaves no span
-        // carved that holds no block (see `large_cache`).
+    /// Owner thread.
+    unsafe fn flush_large_cache(&mut self) {
         let c = self.large_cache;
         if !c.is_null() {
             self.large_cache = ptr::null_mut();
@@ -1639,6 +1650,15 @@ impl Heap {
                 let _ = self.retire_span(seg, c); // `seg` unused after
             }
         }
+    }
+
+    /// # Safety
+    /// Owner thread; `reclaim` only when this heap will REMAIN live.
+    unsafe fn collect_inner(&mut self, force: bool, reclaim: bool) {
+        // Hand the cached large span back first, so a collect leaves no span
+        // carved that holds no block (see `large_cache`).
+        // SAFETY: owner thread per contract.
+        unsafe { self.flush_large_cache() };
         // SAFETY: owner thread per contract.
         unsafe {
             // `force` RECLAIMS ABANDONED SEGMENTS. It used to be ignored
@@ -1659,19 +1679,68 @@ impl Heap {
             // `reclaim`, NOT `force`: a teardown collect is forced but must
             // never adopt (see `collect_for_teardown`).
             if reclaim {
-                // Bounded only as a stall guard; the list is normally short.
-                const MAX_RECLAIM: usize = 1024;
-                for _ in 0..MAX_RECLAIM {
-                    let aseg = self.pop_abandoned();
-                    if aseg.is_null() {
-                        break;
+                let destroyable = {
+                    #[cfg(feature = "debug_checks")]
+                    {
+                        self.debug_destroyable
                     }
-                    // Result ignored deliberately: `aseg` is never touched
-                    // again on this path, so release-during-adoption is fine.
-                    let _ = self.adopt_segment(aseg); // nosemgrep: discarded-lifecycle-result -- terminal, see comment above
+                    #[cfg(not(feature = "debug_checks"))]
+                    {
+                        false
+                    }
+                };
+                if force {
+                    if !destroyable {
+                        let freed = crate::init::abandoned_reclaim_empty();
+                        self.stats.segments_freed += freed as u64;
+                    }
+                } else {
+                    // Bounded only as a stall guard; the list is normally short.
+                    const MAX_RECLAIM: usize = 1024;
+                    for _ in 0..MAX_RECLAIM {
+                        let aseg = self.pop_abandoned();
+                        if aseg.is_null() {
+                            break;
+                        }
+                        // Result ignored deliberately: `aseg` is never touched
+                        // again on this path, so release-during-adoption is fine.
+                        let _ = self.adopt_segment(aseg); // nosemgrep: discarded-lifecycle-result -- terminal, see comment above
+                    }
                 }
             }
             self.process_delayed();
+            // `process_delayed` routes cross-thread `BIN_HUGE` frees through
+            // `free_large_span`, which can re-populate `self.large_cache`.
+            // Flush again so a forced collect never pins a 32 MiB segment.
+            self.flush_large_cache();
+            if force {
+                let fq: *mut PageQueue = &raw mut self.pages[BIN_FULL];
+                let mut p = (*fq).first;
+                while !p.is_null() {
+                    let next = (*p).next;
+                    if page_collect(p) {
+                        self.saw_remote_free = true;
+                    }
+                    if page_all_free(p) {
+                        (*p).flags.fetch_and(!pflags::IN_FULL, Ordering::Relaxed);
+                        queue_remove(fq, p);
+                        let seg = segment_of(p.cast::<u8>());
+                        let _ = self.retire_span(seg, p); // nosemgrep: discarded-lifecycle-result -- terminal, next is queued in BIN_FULL
+                    } else if !(*p).free.is_null() {
+                        (*p).flags.fetch_and(!pflags::IN_FULL, Ordering::Relaxed);
+                        queue_remove(fq, p);
+                        page_set_flag(p, XFLAG_NORMAL);
+                        let pbin = (*p).bin as usize;
+                        let pq: *mut PageQueue = &raw mut self.pages[pbin];
+                        let was_empty = (*pq).first.is_null();
+                        queue_push_back(pq, p);
+                        if was_empty {
+                            self.update_direct(pbin);
+                        }
+                    }
+                    p = next;
+                }
+            }
             let mut bin = 1;
             // Running queue pointer: `self.pages[bin]` re-indexed the array
             // (and re-borrowed `self`) on every one of the MAX_NORMAL_BIN
@@ -1723,6 +1792,28 @@ impl Heap {
                 }
                 bin += 1;
                 q = q.wrapping_add(1);
+            }
+            // On a forced live collect (`collect(true)`), release every parked empty Normal
+            // segment and purge/credit free slack on non-empty segments when budgeted.
+            if force && reclaim {
+                let purge_live_slack = crate::budget::limit() != 0 || crate::options::get(15) >= 0;
+                if self.empty_segments > 0 || purge_live_slack {
+                    let mut cur = &raw mut self.segments;
+                    while !(*cur).is_null() {
+                        let seg = *cur;
+                        if (*seg).kind == SegmentKind::Normal && (*seg).used_pages == 0 {
+                            *cur = (*seg).next;
+                            let _ = segment::segment_free(seg);
+                            self.stats.segments_freed += 1;
+                            self.empty_segments = self.empty_segments.saturating_sub(1);
+                        } else {
+                            if purge_live_slack && (*seg).kind == SegmentKind::Normal {
+                                segment::purge_free_spans(seg);
+                            }
+                            cur = &raw mut (*seg).next;
+                        }
+                    }
+                }
             }
         }
     }

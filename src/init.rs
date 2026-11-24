@@ -348,14 +348,14 @@ mod heap_tls {
 #[cfg(not(all(target_arch = "x86_64", target_os = "linux", not(miri))))]
 mod heap_tls {
     use super::HeapBox;
-    #[cfg(not(all(not(feature = "std"), unix, not(ra_single_threaded))))]
+    #[cfg(not(all(unix, not(ra_single_threaded))))]
     use core::cell::Cell;
 
-    #[cfg(all(not(feature = "std"), unix, not(ra_single_threaded)))]
+    #[cfg(all(unix, not(ra_single_threaded)))]
     static HEAP_PTR: crate::key_local::NullableKeyLocal<HeapBox> =
         crate::key_local::NullableKeyLocal::new();
 
-    #[cfg(not(all(not(feature = "std"), unix, not(ra_single_threaded))))]
+    #[cfg(not(all(unix, not(ra_single_threaded))))]
     ra_thread_local! {
         /// Fast-path heap pointer, initialized to the empty sentinel.
         static HEAP_PTR: Cell<*mut HeapBox> = const { Cell::new(super::empty_heap_box_ptr()) };
@@ -363,7 +363,7 @@ mod heap_tls {
 
     #[inline(always)]
     pub fn get() -> *mut HeapBox {
-        #[cfg(all(not(feature = "std"), unix, not(ra_single_threaded)))]
+        #[cfg(all(unix, not(ra_single_threaded)))]
         {
             let hb = HEAP_PTR.get();
             if hb.is_null() {
@@ -372,7 +372,7 @@ mod heap_tls {
                 hb
             }
         }
-        #[cfg(not(all(not(feature = "std"), unix, not(ra_single_threaded))))]
+        #[cfg(not(all(unix, not(ra_single_threaded))))]
         {
             HEAP_PTR.with(|c| c.get())
         }
@@ -380,11 +380,11 @@ mod heap_tls {
 
     #[inline(always)]
     pub fn set(hb: *mut HeapBox) {
-        #[cfg(all(not(feature = "std"), unix, not(ra_single_threaded)))]
+        #[cfg(all(unix, not(ra_single_threaded)))]
         {
             HEAP_PTR.set(hb);
         }
-        #[cfg(not(all(not(feature = "std"), unix, not(ra_single_threaded))))]
+        #[cfg(not(all(unix, not(ra_single_threaded))))]
         {
             HEAP_PTR.with(|c| c.set(hb));
         }

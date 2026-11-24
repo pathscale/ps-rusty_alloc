@@ -23,11 +23,6 @@ mod wasm;
 #[cfg(all(target_arch = "wasm32", not(miri)))]
 use wasm as sys;
 
-#[cfg(miri)]
-pub mod mock;
-#[cfg(miri)]
-use mock as sys;
-
 // A target with no OS at all — a microcontroller, where memory is a region the
 // linker reserved (P1 of `docs/plans/small-metal.md`). This is the fifth arm
 // P0 found missing: `riscv32imac-unknown-none-elf` is none of the four above,

@@ -23,8 +23,6 @@ libc = "0.2"
 system = []
 mimalloc = ["dep:mimalloc"]
 rusty_alloc = ["dep:rusty_alloc"]
-# Explicit std allocator baseline for paired comparisons with the same benchmark program.
-rusty_alloc_std = ["rusty_alloc", "rusty_alloc/std"]
 smalloc = ["dep:smmalloc"]
 baby_mimalloc = ["dep:baby-mimalloc"]
 rlsf = ["dep:rlsf"]

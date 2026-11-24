@@ -12,7 +12,7 @@
 //! thread-locals are pthread keys and the crate is fully multi-threaded; see
 //! `docs/no_std.md`.
 
-#![cfg_attr(not(feature = "std"), no_std)]
+#![no_std]
 #![deny(missing_docs)]
 
 // ---------------------------------------------------------------------------
@@ -42,17 +42,13 @@
 #[cold]
 #[inline(never)]
 pub(crate) fn abort() -> ! {
-    #[cfg(feature = "std")]
-    {
-        std::process::abort()
-    }
-    #[cfg(all(not(feature = "std"), unix))]
+    #[cfg(unix)]
     // SAFETY: `abort` has no preconditions and does not return.
     unsafe {
         use eko::libc_lite as libc;
         libc::abort()
     }
-    #[cfg(all(not(feature = "std"), not(unix)))]
+    #[cfg(not(unix))]
     {
         panic!("rusty_alloc: abort (build a no_std consumer with panic = \"abort\")")
     }
@@ -85,18 +81,14 @@ pub(crate) fn abort() -> ! {
 /// three arms provide.
 macro_rules! ra_thread_local {
     ($($(#[$m:meta])* static $N:ident: Cell<$T:ty> = const { Cell::new($init:expr) };)*) => {
-        #[cfg(all(feature = "std", not(all(target_arch = "wasm32", target_os = "unknown", not(target_feature = "atomics")))))]
-        std::thread_local! {
-            $($(#[$m])* static $N: Cell<$T> = const { Cell::new($init) };)*
-        }
         $(
-            #[cfg(all(not(feature = "std"), unix, not(ra_single_threaded)))]
+            #[cfg(all(unix, not(ra_single_threaded)))]
             $(#[$m])*
             static $N: $crate::key_local::KeyLocal<$T> =
                 $crate::key_local::KeyLocal::new(Cell::new($init));
         )*
         $(
-            #[cfg(any(all(not(feature = "std"), any(not(unix), ra_single_threaded)), all(target_arch = "wasm32", target_os = "unknown", not(target_feature = "atomics"))))]
+            #[cfg(any(not(unix), ra_single_threaded, all(target_arch = "wasm32", target_os = "unknown", not(target_feature = "atomics"))))]
             $(#[$m])*
             static $N: $crate::SingleThreadCell<Cell<$T>> =
                 $crate::SingleThreadCell::new(Cell::new($init));
@@ -129,7 +121,7 @@ macro_rules! ra_thread_local {
 // are native (and refused below where they are not). So a `no_std` build on
 // unix is multi-threaded by default and needs no cfg; `ra_single_threaded`
 // there remains an explicit opt-in to the single-`static` thread-locals.
-#[cfg(all(not(feature = "std"), not(unix), not(ra_single_threaded), not(doc)))]
+#[cfg(all(not(unix), not(ra_single_threaded), not(doc)))]
 compile_error!(
     "rusty_alloc's no_std build on a target without an OS assumes a SINGLE \
      THREAD (SingleThreadCell's `unsafe impl Sync`, prim::fixed's constant \
@@ -146,75 +138,54 @@ compile_error!(
 // otherwise unwind through its half-updated state into a consumer built with
 // `panic = "unwind"`.
 
-/// `assert!`, aborting rather than panicking without `std`.
+/// `assert!`, aborting rather than panicking.
 macro_rules! ra_assert {
     ($c:expr $(,)?) => {
         ra_assert!($c, "assertion failed: {}", stringify!($c))
     };
     ($c:expr, $($arg:tt)+) => {{
-        #[cfg(feature = "std")]
-        {
-            assert!($c, $($arg)+);
-        }
-        #[cfg(not(feature = "std"))]
-        {
-            if !$c {
-                $crate::fatal(file!(), line!(), format_args!($($arg)+));
-            }
+        if !$c {
+            $crate::fatal(file!(), line!(), format_args!($($arg)+));
         }
     }};
 }
 
-/// `assert_eq!`, aborting rather than panicking without `std`.
-#[allow(unused_macros)] // only debug_checks and no_std builds use it
+/// `assert_eq!`, aborting rather than panicking.
+#[allow(unused_macros)]
 macro_rules! ra_assert_eq {
     ($a:expr, $b:expr $(,)?) => {
         ra_assert_eq!($a, $b, "{} == {}", stringify!($a), stringify!($b))
     };
     ($a:expr, $b:expr, $($arg:tt)+) => {{
-        #[cfg(feature = "std")]
-        {
-            assert_eq!($a, $b, $($arg)+);
-        }
-        #[cfg(not(feature = "std"))]
-        {
-            match (&$a, &$b) {
-                (l, r) => {
-                    if !(*l == *r) {
-                        $crate::fatal(
-                            file!(),
-                            line!(),
-                            format_args!("{} (left: {:?}, right: {:?})", format_args!($($arg)+), l, r),
-                        );
-                    }
+        match (&$a, &$b) {
+            (l, r) => {
+                if !(*l == *r) {
+                    $crate::fatal(
+                        file!(),
+                        line!(),
+                        format_args!("{} (left: {:?}, right: {:?})", format_args!($($arg)+), l, r),
+                    );
                 }
             }
         }
     }};
 }
 
-/// `assert_ne!`, aborting rather than panicking without `std`.
-#[allow(unused_macros)] // only no_std builds use it
+/// `assert_ne!`, aborting rather than panicking.
+#[allow(unused_macros)]
 macro_rules! ra_assert_ne {
     ($a:expr, $b:expr $(,)?) => {
         ra_assert_ne!($a, $b, "{} != {}", stringify!($a), stringify!($b))
     };
     ($a:expr, $b:expr, $($arg:tt)+) => {{
-        #[cfg(feature = "std")]
-        {
-            assert_ne!($a, $b, $($arg)+);
-        }
-        #[cfg(not(feature = "std"))]
-        {
-            match (&$a, &$b) {
-                (l, r) => {
-                    if *l == *r {
-                        $crate::fatal(
-                            file!(),
-                            line!(),
-                            format_args!("{} (both: {:?})", format_args!($($arg)+), l),
-                        );
-                    }
+        match (&$a, &$b) {
+            (l, r) => {
+                if *l == *r {
+                    $crate::fatal(
+                        file!(),
+                        line!(),
+                        format_args!("{} (both: {:?})", format_args!($($arg)+), l),
+                    );
                 }
             }
         }
@@ -224,15 +195,8 @@ macro_rules! ra_assert_ne {
 /// `debug_assert!`: [`ra_assert!`] in builds with debug assertions.
 macro_rules! ra_debug_assert {
     ($($t:tt)+) => {{
-        #[cfg(feature = "std")]
-        {
-            debug_assert!($($t)+);
-        }
-        #[cfg(not(feature = "std"))]
-        {
-            if cfg!(debug_assertions) {
-                ra_assert!($($t)+);
-            }
+        if cfg!(debug_assertions) {
+            ra_assert!($($t)+);
         }
     }};
 }
@@ -240,15 +204,8 @@ macro_rules! ra_debug_assert {
 /// `debug_assert_eq!`: [`ra_assert_eq!`] in builds with debug assertions.
 macro_rules! ra_debug_assert_eq {
     ($($t:tt)+) => {{
-        #[cfg(feature = "std")]
-        {
-            debug_assert_eq!($($t)+);
-        }
-        #[cfg(not(feature = "std"))]
-        {
-            if cfg!(debug_assertions) {
-                ra_assert_eq!($($t)+);
-            }
+        if cfg!(debug_assertions) {
+            ra_assert_eq!($($t)+);
         }
     }};
 }
@@ -256,23 +213,15 @@ macro_rules! ra_debug_assert_eq {
 /// `debug_assert_ne!`: [`ra_assert_ne!`] in builds with debug assertions.
 macro_rules! ra_debug_assert_ne {
     ($($t:tt)+) => {{
-        #[cfg(feature = "std")]
-        {
-            debug_assert_ne!($($t)+);
-        }
-        #[cfg(not(feature = "std"))]
-        {
-            if cfg!(debug_assertions) {
-                ra_assert_ne!($($t)+);
-            }
+        if cfg!(debug_assertions) {
+            ra_assert_ne!($($t)+);
         }
     }};
 }
 
-/// A failed internal check without `std`: one line to stderr (or the output
+/// A failed internal check: one line to stderr (or the output
 /// hook), then [`abort`]. Formats into a stack buffer; never allocates and
 /// never unwinds.
-#[cfg(not(feature = "std"))]
 #[cold]
 #[inline(never)]
 pub(crate) fn fatal(file: &str, line: u32, msg: core::fmt::Arguments<'_>) -> ! {
@@ -309,10 +258,8 @@ pub(crate) fn fatal(file: &str, line: u32, msg: core::fmt::Arguments<'_>) -> ! {
 /// consumer built with `panic = "unwind"`. The normal return `forget`s it.
 /// With `panic = "abort"` there are no unwind edges, so it compiles to
 /// nothing.
-#[cfg(not(feature = "std"))]
 pub(crate) struct NoUnwind;
 
-#[cfg(not(feature = "std"))]
 impl Drop for NoUnwind {
     #[cold]
     fn drop(&mut self) {
@@ -322,7 +269,8 @@ impl Drop for NoUnwind {
 
 /// The single-thread arm of [`ra_thread_local!`]: a `static` with a `.with()`.
 #[cfg(any(
-    all(not(feature = "std"), any(not(unix), ra_single_threaded)),
+    not(unix),
+    ra_single_threaded,
     all(
         target_arch = "wasm32",
         target_os = "unknown",
@@ -332,7 +280,8 @@ impl Drop for NoUnwind {
 pub(crate) struct SingleThreadCell<T>(T);
 
 #[cfg(any(
-    all(not(feature = "std"), any(not(unix), ra_single_threaded)),
+    not(unix),
+    ra_single_threaded,
     all(
         target_arch = "wasm32",
         target_os = "unknown",
@@ -352,7 +301,8 @@ pub(crate) struct SingleThreadCell<T>(T);
 unsafe impl<T> Sync for SingleThreadCell<T> {}
 
 #[cfg(any(
-    all(not(feature = "std"), any(not(unix), ra_single_threaded)),
+    not(unix),
+    ra_single_threaded,
     all(
         target_arch = "wasm32",
         target_os = "unknown",
@@ -502,7 +452,7 @@ pub mod global;
 pub mod heap;
 pub mod init;
 /// Thread-locals as pthread keys: the multi-threaded `no_std` profile on unix.
-#[cfg(all(not(feature = "std"), unix, not(ra_single_threaded)))]
+#[cfg(all(unix, not(ra_single_threaded)))]
 mod key_local;
 pub mod options;
 pub mod os;

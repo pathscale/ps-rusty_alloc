@@ -28,23 +28,19 @@ use core::sync::atomic::{AtomicI64, AtomicU64};
 // BSS** in a shipped XIAO ESP32-S3 firmware, larger than the heap descriptor
 // the allocator starts with) buys atomicity nothing can observe. Two `u32`
 // halves cost 8 bytes and no lock. See `split64` below.
-#[cfg(all(not(target_has_atomic = "64"), feature = "std"))]
-use portable_atomic::{AtomicI64, AtomicU64};
-#[cfg(all(not(target_has_atomic = "64"), not(feature = "std")))]
+#[cfg(not(target_has_atomic = "64"))]
 use split64::{AtomicI64, AtomicU64};
 // The halves are sound only with one thread. A `no_std` build on unix is
 // multi-threaded unless it opts out, so a unix target without 64-bit atomics
-// must say `--cfg ra_single_threaded` or enable `std` (and its shim).
+// must say `--cfg ra_single_threaded`.
 #[cfg(all(
     not(target_has_atomic = "64"),
-    not(feature = "std"),
     not(ra_single_threaded),
     not(doc)
 ))]
 compile_error!(
     "rusty_alloc: this target has no 64-bit atomics, and the no_std \
-     multi-threaded build needs them for options. Enable the `std` feature \
-     (portable-atomic), or opt into a single thread with \
+     multi-threaded build needs them for options. Opt into a single thread with \
      `--cfg ra_single_threaded`."
 );
 
@@ -71,7 +67,7 @@ compile_error!(
 // only on the target that uses it, the test below would never execute anywhere
 // CI or a developer runs — and a test that cannot run is worse than no test,
 // because it looks like coverage.
-#[cfg(any(all(not(target_has_atomic = "64"), not(feature = "std")), test))]
+#[cfg(any(not(target_has_atomic = "64"), test))]
 mod split64 {
     use core::sync::atomic::{AtomicU32, Ordering};
 
@@ -388,13 +384,7 @@ fn ensure_init_slow() {
     //
     // Without `std` on unix the pass runs too: it reads through `prim::getenv`
     // (and `environ` on Linux) into stack buffers, which never needed `std`.
-    #[cfg(any(
-        all(
-            feature = "std",
-            not(all(target_arch = "wasm32", target_os = "unknown"))
-        ),
-        all(unix, not(miri))
-    ))]
+    #[cfg(all(unix, not(miri)))]
     env::pass();
 }
 
@@ -414,13 +404,7 @@ fn ensure_init_slow() {
 /// `getenv` / `GetEnvironmentVariableA` that upstream's prim calls — and the
 /// parse reads the bytes in place. Zero allocations, and
 /// `crates/rusty_alloc_api/tests/reentrancy.rs` fails if one comes back.
-#[cfg(any(
-    all(
-        feature = "std",
-        not(all(target_arch = "wasm32", target_os = "unknown"))
-    ),
-    all(unix, not(miri))
-))]
+#[cfg(all(unix, not(miri)))]
 mod env {
     use core::sync::atomic::Ordering;
 
@@ -631,21 +615,6 @@ mod env {
         crate::prim::getenv(key, out)
     }
 
-    /// The same through `std::env` where there is no raw `getenv` to call:
-    /// Miri, which interprets `std::env` itself, and wasm32-wasip1. This arm
-    /// allocates, and that is accepted — neither is a shipping host.
-    #[cfg(not(all(any(windows, unix), not(miri))))]
-    fn lookup(key: &[u8], out: &mut [u8]) -> Option<usize> {
-        let name = core::str::from_utf8(key.split_last()?.1).ok()?;
-        let v = std::env::var_os(name)?;
-        let v = v.to_str()?.as_bytes();
-        if v.len() >= out.len() {
-            return None;
-        }
-        out[..v.len()].copy_from_slice(v);
-        Some(v.len())
-    }
-
     /// mimalloc's value grammar, on the bytes in place: 1/0/true/false/yes/
     /// no/on/off in any case (an empty value is 1), else a decimal integer.
     fn parse_value(v: &[u8]) -> Option<i64> {
@@ -802,19 +771,6 @@ pub fn get_size(option: usize) -> usize {
     }
 }
 
-/// `mi_options_print` via the output hook.
-///
-/// std-only: building the line needs an owned string. A `no_std` consumer that
-/// wants this can format into a stack buffer and call [`out_fmt`], which is
-/// the seam that survives.
-#[cfg(feature = "std")]
-pub fn print() {
-    ensure_init();
-    for (i, name) in OPTION_NAMES.iter().enumerate() {
-        out_fmt(&format!("option '{name}': {}\n", get(i)));
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Registered hooks (mi_register_output / _error / _deferred_free)
 // ---------------------------------------------------------------------------
@@ -907,19 +863,10 @@ pub fn register_deferred_free(f: Option<DeferredFreeFun>, arg: *mut c_void) {
 pub fn out_fmt(msg: &str) {
     let (f, a) = OUTPUT_FUN.load();
     if f.is_null() {
-        // `write_all`, not `eprint!`. The macro formats, and formatting is not
-        // free: `core::fmt`, `Display for str` and `Display for u64` are ~2.5 KiB
-        // of wasm that this one interpolation of an ALREADY-`&str` argument
-        // pulled into every build. Bytes to a writer need none of it.
-        #[cfg(feature = "std")]
-        {
-            use std::io::Write;
-            let _ = std::io::stderr().write_all(msg.as_bytes());
-        }
-        // Without `std` on unix: the raw `write(2)` upstream's
+        // On unix: the raw `write(2)` upstream's
         // `_mi_prim_out_stderr` makes. A short write is not retried; this is
         // a diagnostic, and looping on a broken stderr helps nobody.
-        #[cfg(all(unix, not(feature = "std")))]
+        #[cfg(unix)]
         // SAFETY: writes `msg.len()` bytes from a live `&str` to fd 2.
         unsafe {
             use eko::libc_lite as libc;

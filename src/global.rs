@@ -18,10 +18,8 @@ pub struct RustyAlloc;
 /// `$e`, and without `std` never an unwind out of it.
 macro_rules! no_unwind {
     ($e:expr) => {{
-        #[cfg(not(feature = "std"))]
         let guard = crate::NoUnwind;
         let r = $e;
-        #[cfg(not(feature = "std"))]
         core::mem::forget(guard);
         r
     }};

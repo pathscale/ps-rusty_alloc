@@ -194,29 +194,11 @@ fn os_entropy(key: &mut [u32; 8]) -> bool {
     status == 0
 }
 
-// `feature = "std"`, not just `unix`: `/dev/urandom` is reached through
-// `std::fs`, so a `no_std` build on a unix HOST — which is what CI's `no_std`
-// clippy step is — matched this arm and failed to resolve `std`. The fifth case
-// again (P0 in `prim/mod.rs`, P3 here, P5 in `stats.rs`): a platform selection
-// written when `std` was unconditional.
-#[cfg(all(unix, feature = "std", not(miri)))]
-fn os_entropy(key: &mut [u32; 8]) -> bool {
-    // /dev/urandom: universally available and needs no libc feature probing.
-    use std::io::Read;
-    let Ok(mut f) = std::fs::File::open("/dev/urandom") else {
-        return false;
-    };
-    // SAFETY: reinterpreting our own [u32; 8] as bytes for the read.
-    let buf =
-        unsafe { core::slice::from_raw_parts_mut(key.as_mut_ptr().cast::<u8>(), key.len() * 4) };
-    f.read_exact(buf).is_ok()
-}
-
-/// Without `std` on unix: `getentropy`, which macOS (10.12+), glibc (2.25+)
+/// On unix: `getentropy`, which macOS (10.12+), glibc (2.25+)
 /// and musl all provide, needs no file descriptor and fills up to 256 bytes
 /// in one call. It is one of the calls upstream's `_mi_prim_random_buf`
 /// makes.
-#[cfg(all(unix, not(feature = "std"), not(miri)))]
+#[cfg(all(unix, not(miri)))]
 fn os_entropy(key: &mut [u32; 8]) -> bool {
     // Declared here rather than taken from `libc`, which does not carry it for
     // every unix target (musl has had it since 1.1.20; the crate omits it).

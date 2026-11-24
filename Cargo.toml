@@ -37,7 +37,6 @@ default = []
 linkcheck = []
 profile = []
 secure = []
-std = ["dep:portable-atomic"]
 
 [lib]
 name = "rusty_alloc"
@@ -150,12 +149,6 @@ version = "0.7"
 [dev-dependencies.proptest]
 version = "1"
 features = ["std"]
-default-features = false
-
-[target.'cfg(not(target_has_atomic = "64"))'.dependencies.portable-atomic]
-version = "1"
-features = ["fallback"]
-optional = true
 default-features = false
 
 [target."cfg(unix)".dependencies.ekostd]

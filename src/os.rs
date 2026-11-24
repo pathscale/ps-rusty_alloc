@@ -197,67 +197,8 @@ pub unsafe fn free(block: OsBlock) -> Result<(), PrimError> {
 /// # Safety
 /// Range must lie within a live block from [`alloc_aligned`], page-aligned.
 pub unsafe fn commit(ptr: *mut u8, size: usize) -> Result<bool, PrimError> {
-    #[cfg(all(test, feature = "std"))]
-    if test_hooks::take_commit_failure() {
-        return Err(test_hooks::INJECTED);
-    }
     // SAFETY: forwarded contract.
     unsafe { prim::commit(ptr, page_align_up(size)) }
-}
-
-/// Test-only fault injection: make this thread's next `n` commits fail, the
-/// way `VirtualAlloc(MEM_COMMIT)` fails on Windows once the system's commit is
-/// exhausted. Thread-local, so a parallel test's commits are never taken.
-#[cfg(all(test, feature = "std"))]
-pub(crate) mod test_hooks {
-    use core::cell::Cell;
-
-    /// The synthetic error an injected failure returns.
-    pub const INJECTED: super::PrimError = 0xFA11;
-
-    std::thread_local! {
-        static FAIL_COMMITS: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
-        static FAIL_PURGES: Cell<usize> = const { Cell::new(0) };
-    }
-
-    /// Fail this thread's next `n` purges.
-    pub fn fail_next_purges(n: usize) {
-        FAIL_PURGES.with(|c| c.set(n));
-    }
-
-    pub(super) fn take_purge_failure() -> bool {
-        FAIL_PURGES.with(|c| {
-            let n = c.get();
-            if n > 0 {
-                c.set(n - 1);
-            }
-            n > 0
-        })
-    }
-
-    /// Fail this thread's next `n` commits.
-    pub fn fail_next_commits(n: usize) {
-        fail_commits_after(0, n);
-    }
-
-    /// Allow `skip` commits before failing the following `n` on this thread.
-    pub fn fail_commits_after(skip: usize, n: usize) {
-        FAIL_COMMITS.with(|c| c.set((skip, n)));
-    }
-
-    pub(super) fn take_commit_failure() -> bool {
-        FAIL_COMMITS.with(|c| {
-            let (skip, n) = c.get();
-            if skip > 0 {
-                c.set((skip - 1, n));
-                return false;
-            }
-            if n > 0 {
-                c.set((0, n - 1));
-            }
-            n > 0
-        })
-    }
 }
 
 /// Decommit a page-aligned sub-range. Returns whether recommit is required.
@@ -275,10 +216,6 @@ pub unsafe fn decommit(ptr: *mut u8, size: usize) -> Result<bool, PrimError> {
 /// # Safety
 /// As [`commit`]; contents are lost either way.
 pub unsafe fn purge(ptr: *mut u8, size: usize, purge_decommits: bool) -> Result<bool, PrimError> {
-    #[cfg(all(test, feature = "std"))]
-    if test_hooks::take_purge_failure() {
-        return Err(test_hooks::INJECTED);
-    }
     if purge_decommits {
         // SAFETY: forwarded contract.
         unsafe { decommit(ptr, size) }

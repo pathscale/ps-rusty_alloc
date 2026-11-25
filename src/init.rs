@@ -556,6 +556,203 @@ pub fn for_each_heap(f: &mut dyn FnMut(&crate::heap::Heap)) {
     heaps_unlock();
 }
 
+/// Collect and purge every heap owned by the calling thread without holding `HEAPS_LOCK`.
+pub(crate) fn purge_calling_thread_heaps() {
+    let tid = thread_id();
+    let mut batch = [ptr::null_mut::<HeapBox>(); 32];
+    let mut skip = 0usize;
+    loop {
+        let mut n = 0usize;
+        let mut more = false;
+        heaps_lock();
+        let mut seen = 0usize;
+        let mut hb = HEAPS_HEAD.load(Ordering::Acquire);
+        while !hb.is_null() {
+            // SAFETY: registry entries are live while `heaps_lock` is held.
+            unsafe {
+                if (*hb).owner_tid == tid {
+                    if seen >= skip {
+                        if n < batch.len() {
+                            batch[n] = hb;
+                            n += 1;
+                        } else {
+                            more = true;
+                            break;
+                        }
+                    }
+                    seen += 1;
+                }
+                hb = (*hb).next_box.load(Ordering::Acquire);
+            }
+        }
+        heaps_unlock();
+        for &own in &batch[..n] {
+            // SAFETY: `own` is owned by the calling thread `tid`, which is the only
+            // thread permitted to unregister or destroy it.
+            unsafe { (*(*own).heap.get()).purge_now() };
+        }
+        if !more {
+            break;
+        }
+        skip += n;
+    }
+}
+
+/// Visit every live segment across registered heaps and abandoned lists without
+/// holding `HEAPS_LOCK` or `ABANDONED_LOCK` across `f`.
+pub(crate) fn visit_all_segments_unlocked(f: &mut dyn FnMut(*const Segment)) {
+    let tid = thread_id();
+    let mut own_batch = [ptr::null_mut::<HeapBox>(); 32];
+    let mut skip_own = 0usize;
+    loop {
+        let mut n = 0usize;
+        let mut more = false;
+        heaps_lock();
+        let mut seen = 0usize;
+        let mut hb = HEAPS_HEAD.load(Ordering::Acquire);
+        while !hb.is_null() {
+            // SAFETY: registry entries are live while `heaps_lock` is held.
+            unsafe {
+                if crate::ONE_THREAD || (*hb).owner_tid == tid {
+                    if seen >= skip_own {
+                        if n < own_batch.len() {
+                            own_batch[n] = hb;
+                            n += 1;
+                        } else {
+                            more = true;
+                            break;
+                        }
+                    }
+                    seen += 1;
+                }
+                hb = (*hb).next_box.load(Ordering::Acquire);
+            }
+        }
+        heaps_unlock();
+        for &own in &own_batch[..n] {
+            // SAFETY: `own` belongs to the calling thread, so its segment lists are stable.
+            unsafe {
+                let h = (*own).heap.get();
+                let mut seg = (*h).segments;
+                while !seg.is_null() {
+                    f(seg);
+                    seg = (*seg).next;
+                }
+                let mut hseg = (*h).huge_segments;
+                while !hseg.is_null() {
+                    f(hseg);
+                    hseg = (*hseg).next;
+                }
+            }
+        }
+        if !more {
+            break;
+        }
+        skip_own += n;
+    }
+
+    if !crate::ONE_THREAD {
+        const SEG_BATCH: usize = 256;
+        const MAX_CHAIN: usize = 1 << 20;
+        let mut remote_segs = [ptr::null::<Segment>(); SEG_BATCH];
+        let mut skip_segs = 0usize;
+        loop {
+            let mut n = 0usize;
+            let mut more = false;
+            heaps_lock();
+            let mut seen = 0usize;
+            let mut hb = HEAPS_HEAD.load(Ordering::Acquire);
+            'heaps: while !hb.is_null() {
+                // SAFETY: registry entries are live under `heaps_lock`; segment links are
+                // read with `read_volatile` to avoid forming references to remote heaps.
+                unsafe {
+                    if (*hb).owner_tid != tid {
+                        let h = (*hb).heap.get();
+                        for head in [
+                            ptr::read_volatile(&raw const (*h).segments),
+                            ptr::read_volatile(&raw const (*h).huge_segments),
+                        ] {
+                            let mut seg: *const Segment = head;
+                            let mut steps = 0usize;
+                            while !seg.is_null() && steps < MAX_CHAIN {
+                                if !crate::segment_map::contains(seg.cast()) {
+                                    break;
+                                }
+                                if seen >= skip_segs {
+                                    if n < SEG_BATCH {
+                                        remote_segs[n] = seg;
+                                        n += 1;
+                                    } else {
+                                        more = true;
+                                        break 'heaps;
+                                    }
+                                }
+                                seen += 1;
+                                steps += 1;
+                                seg = ptr::read_volatile(&raw const (*seg).next);
+                            }
+                        }
+                    }
+                    hb = (*hb).next_box.load(Ordering::Acquire);
+                }
+            }
+            heaps_unlock();
+            for &seg in &remote_segs[..n] {
+                if crate::segment_map::contains(seg.cast()) {
+                    f(seg);
+                }
+            }
+            if !more {
+                break;
+            }
+            skip_segs += n;
+        }
+
+        for head_slot in &ABANDONED_HEADS {
+            if head_slot.load(Ordering::Acquire).is_null() {
+                continue;
+            }
+            abandoned_lock();
+            let seg = head_slot.swap(ptr::null_mut(), Ordering::AcqRel);
+            let mut tail: *mut Segment = ptr::null_mut();
+            let mut taken = 0usize;
+            // SAFETY: `abandoned_lock` guards the stolen chain while counting.
+            unsafe {
+                let mut cur = seg;
+                while !cur.is_null() {
+                    tail = cur;
+                    taken += 1;
+                    cur = (*cur).next;
+                }
+            }
+            if taken > 0 {
+                ABANDONED_COUNT.fetch_sub(taken, Ordering::Relaxed);
+            }
+            abandoned_unlock();
+            if seg.is_null() {
+                continue;
+            }
+            // SAFETY: stolen abandoned segments are unowned and off the list until restored.
+            unsafe {
+                let mut cur = seg;
+                while !cur.is_null() {
+                    let next = (*cur).next;
+                    f(cur);
+                    cur = next;
+                }
+            }
+            abandoned_lock();
+            // SAFETY: `tail` is non-null because `seg` was non-null; `abandoned_lock` is held.
+            unsafe {
+                (*tail).next = head_slot.load(Ordering::Relaxed);
+            }
+            head_slot.store(seg, Ordering::Relaxed);
+            ABANDONED_COUNT.fetch_add(taken, Ordering::Relaxed);
+            abandoned_unlock();
+        }
+    }
+}
+
 /// Debug mode: run `f` with the head of the heap registry, under its lock.
 /// `f` must not allocate, create or release a heap.
 #[cfg(feature = "debug_checks")]
@@ -1318,7 +1515,20 @@ pub(crate) fn abandoned_reclaim_empty() -> usize {
     if crate::ONE_THREAD {
         return 0;
     }
-    let sp = my_subproc();
+    abandoned_reclaim_subproc(my_subproc(), false)
+}
+
+/// Reclaim empty abandoned segments and purge free spans and tails across all subprocesses.
+pub(crate) fn abandoned_purge_all() {
+    if crate::ONE_THREAD {
+        return;
+    }
+    for sp in 0..MAX_SUBPROCS {
+        let _ = abandoned_reclaim_subproc(sp, true);
+    }
+}
+
+fn abandoned_reclaim_subproc(sp: usize, force_purge_all: bool) -> usize {
     if sp >= MAX_SUBPROCS || ABANDONED_HEADS[sp].load(Ordering::Acquire).is_null() {
         return 0;
     }
@@ -1410,7 +1620,9 @@ pub(crate) fn abandoned_reclaim_empty() -> usize {
                         let _ = segment::segment_free(seg);
                         freed += 1;
                     } else {
-                        if crate::options::is_enabled(crate::options::ABANDONED_PAGE_PURGE) {
+                        if force_purge_all {
+                            segment::purge_free_spans_all(seg);
+                        } else if crate::options::is_enabled(crate::options::ABANDONED_PAGE_PURGE) {
                             segment::purge_free_spans(seg);
                         }
                         if keep_head.is_null() {

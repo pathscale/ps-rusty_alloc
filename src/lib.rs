@@ -454,6 +454,7 @@ pub mod init;
 /// Thread-locals as pthread keys: the multi-threaded `no_std` profile on unix.
 #[cfg(all(unix, not(ra_single_threaded)))]
 mod key_local;
+pub mod lifetime;
 pub mod options;
 pub mod os;
 pub mod page;

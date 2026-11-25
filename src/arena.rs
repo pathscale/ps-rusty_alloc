@@ -112,6 +112,54 @@ pub fn parked_resident() -> (usize, usize) {
     (PARKED_RESIDENT.load(Ordering::Relaxed), bits)
 }
 
+/// Purge every free dirty or parked chunk across all owned arenas back to the OS.
+pub(crate) fn purge_free_chunks() {
+    if crate::FIXED_REGION {
+        return;
+    }
+    let decommits = crate::options::is_enabled(5);
+    let count = ARENA_COUNT.load(Ordering::Acquire).min(MAX_ARENAS);
+    for slot in ARENAS.iter().take(count) {
+        let a = slot.load(Ordering::Acquire);
+        if a.is_null() {
+            continue;
+        }
+        // SAFETY: arena descriptors in `ARENAS[..count]` live for the process.
+        unsafe {
+            if !(*a).owned {
+                continue;
+            }
+            let chunks = (*a).chunks_live.load(Ordering::Acquire);
+            for j in 0..chunks {
+                let (w, m) = (j / WORD_BITS, (1 as BitWord) << (j % WORD_BITS));
+                if (*a).used[w].load(Ordering::Acquire) & m != 0 {
+                    continue;
+                }
+                let is_parked = (*a).parked[w].load(Ordering::Acquire) & m != 0;
+                let is_dirty = (*a).dirty[w].load(Ordering::Acquire) & m != 0;
+                let is_decommitted = (*a).decommitted[w].load(Ordering::Acquire) & m != 0;
+                if !is_parked && (!is_dirty || is_decommitted) {
+                    continue;
+                }
+                if (*a).used[w].fetch_or(m, Ordering::AcqRel) & m != 0 {
+                    continue;
+                }
+                if (*a).parked[w].fetch_and(!m, Ordering::AcqRel) & m != 0 {
+                    PARKED_RESIDENT.fetch_sub(1, Ordering::Relaxed);
+                }
+                if (*a).decommitted[w].load(Ordering::Acquire) & m == 0
+                    && let Ok(recommit) =
+                        os::purge((*a).base.add(j * SEGMENT_SIZE), SEGMENT_SIZE, decommits)
+                    && recommit
+                {
+                    (*a).decommitted[w].fetch_or(m, Ordering::Release);
+                }
+                (*a).used[w].fetch_and(!m, Ordering::Release);
+            }
+        }
+    }
+}
+
 /// Settle the chunks this caller just claimed. If recommit fails, release the
 /// whole claim and return the index of the chunk that failed.
 ///

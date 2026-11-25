@@ -18,7 +18,7 @@
 //! purge policy work of M7.
 
 use core::ptr;
-use core::sync::atomic::{AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicU8, AtomicU16, AtomicUsize, Ordering};
 
 use crate::os;
 use crate::page::Page;
@@ -142,6 +142,12 @@ pub struct Segment {
     _pages_pad: [u64; PAGES_PAD_WORDS],
     /// One metadata slot per slice; a span's slot is its first slice.
     pub pages: [Page; SLICES_PER_SEGMENT],
+    /// Base generation of this segment; each carved page stores its delta from this base.
+    pub(crate) gen_base: crate::options::AtomicU64,
+    /// Low 16 bits of `(page_generation - gen_base)` per slice slot.
+    pub(crate) page_gen_lo: [AtomicU16; SLICES_PER_SEGMENT],
+    /// Bits 16..24 of `(page_generation - gen_base)` per slice slot.
+    pub(crate) page_gen_hi: [AtomicU8; SLICES_PER_SEGMENT],
     /// Start of the readable core block after alignment or guard placement.
     #[cfg(feature = "debug_checks")]
     pub(crate) debug_huge_start: *mut u8,
@@ -402,6 +408,48 @@ pub unsafe fn page_index(seg: *mut Segment, page: *mut Page) -> usize {
     }
 }
 
+/// Record the current generation on `page` within `seg`.
+///
+/// # Safety
+/// `seg` must be a live segment owned by the caller and `page` a span-start slot of `seg`.
+#[inline]
+pub(crate) unsafe fn stamp_page_generation(seg: *mut Segment, page: *mut Page) {
+    let now = crate::lifetime::current_generation();
+    // SAFETY: `page` is a valid slot of `seg` owned by the caller; atomic accesses only.
+    unsafe {
+        if (*seg).used_pages <= 1 {
+            let gb: *const crate::options::AtomicU64 = &raw const (*seg).gen_base;
+            (*gb).store(now, Ordering::Relaxed);
+        }
+        let idx = page_index(seg, page);
+        let gb: *const crate::options::AtomicU64 = &raw const (*seg).gen_base;
+        let base = (*gb).load(Ordering::Relaxed);
+        let delta = now.saturating_sub(base).min(0x00FF_FFFF);
+        let lo: *const AtomicU16 = (&raw const (*seg).page_gen_lo).cast();
+        let hi: *const AtomicU8 = (&raw const (*seg).page_gen_hi).cast();
+        (*lo.add(idx)).store(delta as u16, Ordering::Relaxed);
+        (*hi.add(idx)).store((delta >> 16) as u8, Ordering::Relaxed);
+    }
+}
+
+/// Read the generation recorded when slot `idx` of `seg` was handed out.
+///
+/// # Safety
+/// `seg` must be a live mapped segment and `idx < SLICES_PER_SEGMENT`.
+#[inline]
+pub(crate) unsafe fn page_generation_at(seg: *const Segment, idx: usize) -> u64 {
+    // SAFETY: `seg` is live and `idx < SLICES_PER_SEGMENT` per caller contract; atomic reads only.
+    unsafe {
+        let gb: *const crate::options::AtomicU64 = &raw const (*seg).gen_base;
+        let base = (*gb).load(Ordering::Relaxed);
+        let lo: *const AtomicU16 = (&raw const (*seg).page_gen_lo).cast();
+        let hi: *const AtomicU8 = (&raw const (*seg).page_gen_hi).cast();
+        let d_lo = u64::from((*lo.add(idx)).load(Ordering::Relaxed));
+        let d_hi = u64::from((*hi.add(idx)).load(Ordering::Relaxed));
+        base.saturating_add((d_hi << 16) | d_lo)
+    }
+}
+
 /// Spin until no page of `seg` has a remote free IN FLIGHT.
 ///
 /// **This closes a use-after-free.** `remote_free` claims `XFLAG_FREEING`
@@ -542,6 +590,7 @@ pub fn segment_alloc(arena_id: i32) -> Result<*mut Segment, PrimError> {
         (*seg).tail_purged = false;
         (*seg).next = ptr::null_mut();
         (*seg).free_spans = ptr::null_mut();
+        (*seg).gen_base = crate::options::AtomicU64::new(crate::lifetime::current_generation());
     }
     if !crate::budget::try_take(size) {
         // SAFETY: fully initialized, empty, unpublished Normal segment.
@@ -1183,6 +1232,20 @@ pub unsafe fn span_free(seg: *mut Segment, page: *mut Page) -> bool {
 /// `seg` must be a live Normal segment whose free-span list is stable — i.e.
 /// the caller still owns it, which is true right up to the abandon publish.
 pub unsafe fn purge_free_spans(seg: *mut Segment) {
+    // SAFETY: forwarded contract.
+    unsafe { purge_free_spans_inner(seg, crate::budget::limit() != 0) };
+}
+
+/// Purge every free span and the uncarved tail of `seg` unconditionally.
+///
+/// # Safety
+/// As [`purge_free_spans`].
+pub(crate) unsafe fn purge_free_spans_all(seg: *mut Segment) {
+    // SAFETY: forwarded contract.
+    unsafe { purge_free_spans_inner(seg, true) };
+}
+
+unsafe fn purge_free_spans_inner(seg: *mut Segment, purge_tail: bool) {
     // SAFETY: caller still owns or exclusively holds the segment; free spans have no live blocks.
     unsafe {
         if (*seg).kind != SegmentKind::Normal {
@@ -1210,7 +1273,7 @@ pub unsafe fn purge_free_spans(seg: *mut Segment) {
             }
             s = next;
         }
-        if crate::budget::limit() != 0 && !(*seg).tail_purged {
+        if purge_tail && !(*seg).tail_purged {
             let max_slices = (*seg).total_size / SEGMENT_SLICE_SIZE;
             let hw = (*seg).next_free_slice as usize;
             if hw < max_slices {
@@ -1373,6 +1436,9 @@ pub(crate) fn huge_alloc_with_guard(
         (*seg).tail_purged = false;
         (*seg).next = ptr::null_mut();
         (*seg).free_spans = ptr::null_mut();
+        (*seg).gen_base = crate::options::AtomicU64::new(crate::lifetime::current_generation());
+        (*seg).page_gen_lo[1].store(0, Ordering::Relaxed);
+        (*seg).page_gen_hi[1].store(0, Ordering::Relaxed);
         let area = b.ptr.add(header);
         // (block + offset) aligned: round (area + offset) up, subtract offset.
         // `area + offset + align` can wrap for a caller-chosen offset; that is

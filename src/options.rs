@@ -20,7 +20,9 @@ use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 // and was narrowed to `u32` instead. On a target with the real thing this is
 // `core`; only 32-bit RISC-V / Xtensa pull the shim, and only there.
 #[cfg(target_has_atomic = "64")]
-use core::sync::atomic::{AtomicI64, AtomicU64};
+use core::sync::atomic::AtomicI64;
+#[cfg(target_has_atomic = "64")]
+pub(crate) use core::sync::atomic::AtomicU64;
 // With `std` on a 32-bit target, threads are real and the shim's lock table is
 // the honest answer. Without it, the crate already serves `no_std` only on
 // single-threaded targets — that is what `lib.rs`'s `SingleThreadCell` rests on
@@ -29,7 +31,9 @@ use core::sync::atomic::{AtomicI64, AtomicU64};
 // the allocator starts with) buys atomicity nothing can observe. Two `u32`
 // halves cost 8 bytes and no lock. See `split64` below.
 #[cfg(not(target_has_atomic = "64"))]
-use split64::{AtomicI64, AtomicU64};
+use split64::AtomicI64;
+#[cfg(not(target_has_atomic = "64"))]
+pub(crate) use split64::AtomicU64;
 // The halves are sound only with one thread. A `no_std` build on unix is
 // multi-threaded unless it opts out, so a unix target without 64-bit atomics
 // must say `--cfg ra_single_threaded`.
@@ -68,7 +72,7 @@ compile_error!(
 // CI or a developer runs — and a test that cannot run is worse than no test,
 // because it looks like coverage.
 #[cfg(any(not(target_has_atomic = "64"), test))]
-mod split64 {
+pub(crate) mod split64 {
     use core::sync::atomic::{AtomicU32, Ordering};
 
     /// Split a `u64` into `(lo, hi)` and back. Free-standing so both wrappers

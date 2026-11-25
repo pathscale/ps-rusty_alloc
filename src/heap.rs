@@ -1039,6 +1039,7 @@ impl Heap {
             (*p).free_is_zero = fresh;
             (*p).xheap.store(self.delayed as usize, Ordering::Release);
             (*p).heap_tag = self.tag;
+            segment::stamp_page_generation(segment_of(p.cast()), p);
             #[cfg(feature = "secure")]
             {
                 // Fresh per-page keys: an attacker who learns one page's
@@ -1154,6 +1155,7 @@ impl Heap {
                 (*c).used = 1;
                 (*c).free_is_zero = false;
                 (*c).heap_tag = self.tag;
+                segment::stamp_page_generation(segment_of(c.cast()), c);
                 self.stat_alloc();
                 self.stats.large_allocs += 1;
                 return ((*c).area, false);
@@ -1199,6 +1201,7 @@ impl Heap {
             // delayed list (same rule as parked-full pages).
             (*p).xheap.store(self.delayed as usize, Ordering::Release);
             (*p).heap_tag = self.tag;
+            segment::stamp_page_generation(segment_of(p.cast()), p);
             page_set_flag(p, XFLAG_DELAYED);
             self.stat_alloc();
             self.stats.large_allocs += 1;
@@ -1611,6 +1614,34 @@ impl Heap {
         // SAFETY: forwarded contract. `force` reclaims, which is what
         // `mi_collect(true)` means for a LIVE heap.
         unsafe { self.collect_inner(force, force) }
+    }
+
+    /// Collect all free blocks and immediately return every empty segment, free
+    /// span, and uncarved segment tail of this heap to the OS.
+    ///
+    /// # Safety
+    /// Caller must be this heap's owning thread.
+    pub(crate) unsafe fn purge_now(&mut self) {
+        // SAFETY: owner thread per contract; orphans across all subprocesses
+        // are reclaimed and purged by `lifetime::purge_now`.
+        unsafe {
+            self.collect_inner(true, false);
+            let mut cur = &raw mut self.segments;
+            while !(*cur).is_null() {
+                let seg = *cur;
+                if (*seg).kind == SegmentKind::Normal && (*seg).used_pages == 0 {
+                    *cur = (*seg).next;
+                    let _ = segment::segment_free(seg);
+                    self.stats.segments_freed += 1;
+                    self.empty_segments = self.empty_segments.saturating_sub(1);
+                } else {
+                    if (*seg).kind == SegmentKind::Normal {
+                        segment::purge_free_spans_all(seg);
+                    }
+                    cur = &raw mut (*seg).next;
+                }
+            }
+        }
     }
 
     /// Collect WITHOUT reclaiming orphans — for a heap that is being torn down.

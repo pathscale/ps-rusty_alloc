@@ -137,7 +137,7 @@ pub(crate) const fn bitmap_bytes(blocks: usize) -> usize {
 #[inline(never)]
 #[cfg(feature = "blockmap")]
 pub(crate) fn blockmap_abort() -> ! {
-    crate::abort()
+    crate::abort_with_cause("rusty_alloc::page::blockmap_abort")
 }
 
 /// `blockmap`: flip `b`'s liveness bit, requiring it to currently be the
@@ -797,7 +797,7 @@ pub unsafe fn page_push_local(page: *mut Page, block: *mut Block) -> u32 {
 #[cold]
 #[inline(never)]
 pub(crate) fn double_free_abort() -> ! {
-    crate::abort()
+    crate::abort_with_cause("rusty_alloc::page::double_free_abort")
 }
 
 /// A corrupted free-list link was detected on decode (`secure` builds).
@@ -814,7 +814,7 @@ pub(crate) fn double_free_abort() -> ! {
 #[inline(never)]
 #[cfg(any(feature = "secure", feature = "linkcheck"))]
 pub(crate) fn corrupt_free_list_abort() -> ! {
-    crate::abort()
+    crate::abort_with_cause("rusty_alloc::page::corrupt_free_list_abort")
 }
 
 /// Remote (non-owner) free — the loom-modeled protocol.

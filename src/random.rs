@@ -60,7 +60,7 @@ impl Random {
         let mut key = [0u32; 8];
         #[cfg(all(unix, not(miri)))]
         if !os_entropy(&mut key) {
-            crate::abort();
+            crate::abort_with_cause("rusty_alloc::random::os_entropy_failed");
         }
         #[cfg(any(not(unix), miri))]
         if !os_entropy(&mut key) {

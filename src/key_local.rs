@@ -151,7 +151,7 @@ impl<T: KeyWord> KeyLocal<T> {
         if unsafe { libc::pthread_key_create(&raw mut key, None) } != 0 {
             // Out of keys. Thread-locals are not optional for an allocator,
             // and there is no caller to return an error to.
-            crate::abort();
+            crate::abort_with_cause("rusty_alloc::key_local::pthread_key_create_failed");
         }
         match self
             .key

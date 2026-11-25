@@ -52,8 +52,14 @@ pub fn clear() {
     EXCEEDED.store(false, Ordering::SeqCst);
 }
 
-pub(crate) fn limit() -> usize {
+/// Configured segment-byte budget, or zero when disabled.
+pub fn limit() -> usize {
     LIMIT.load(Ordering::SeqCst)
+}
+
+/// Bytes currently allowed past the budget.
+pub fn reserve() -> usize {
+    RESERVE.load(Ordering::SeqCst)
 }
 
 /// Admit a fully prepared segment immediately before infallible publication.

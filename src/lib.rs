@@ -39,6 +39,149 @@
 /// strategy. **Such a consumer MUST build with `panic = "abort"`**, as every
 /// firmware profile already does, or an abort becomes an unwind and the
 /// guarantee is gone.
+#[cfg(unix)]
+unsafe extern "C" {
+    fn write(fd: i32, buf: *const u8, count: usize) -> isize;
+}
+
+#[cfg(unix)]
+struct RawStderrBuf {
+    buf: [u8; 256],
+    len: usize,
+}
+
+#[cfg(unix)]
+impl RawStderrBuf {
+    const fn new() -> Self {
+        Self { buf: [0u8; 256], len: 0 }
+    }
+
+    fn push_bytes(&mut self, bytes: &[u8]) {
+        let room = self.buf.len() - self.len;
+        let n = bytes.len().min(room);
+        self.buf[self.len..self.len + n].copy_from_slice(&bytes[..n]);
+        self.len += n;
+    }
+
+    fn push_usize(&mut self, mut value: usize) {
+        let mut digits = [0u8; 20];
+        let mut idx = digits.len();
+        loop {
+            idx -= 1;
+            digits[idx] = b'0' + (value % 10) as u8;
+            value /= 10;
+            if value == 0 {
+                break;
+            }
+        }
+        self.push_bytes(&digits[idx..]);
+    }
+
+    fn flush(&self) {
+        // SAFETY: `self.buf[..self.len]` is a live stack slice written to fd 2.
+        unsafe {
+            let _ = write(2, self.buf.as_ptr(), self.len);
+        }
+    }
+}
+
+#[cold]
+#[inline(never)]
+pub(crate) fn write_trap_stderr(cause: &str) {
+    #[cfg(unix)]
+    {
+        let mut out = RawStderrBuf::new();
+        out.push_bytes(b"trap: cause=");
+        out.push_bytes(cause.as_bytes());
+        out.push_bytes(b"\n");
+        out.flush();
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = cause;
+    }
+}
+
+#[cold]
+#[inline(never)]
+pub(crate) fn report_alloc_refusal_stderr(
+    requested: usize,
+    align: usize,
+    committed: usize,
+    budget: usize,
+    reserve: usize,
+) {
+    #[cfg(unix)]
+    {
+        let mut out = RawStderrBuf::new();
+        out.push_bytes(b"trap: cause=alloc_refused requested=");
+        out.push_usize(requested);
+        out.push_bytes(b" align=");
+        out.push_usize(align);
+        out.push_bytes(b" committed=");
+        out.push_usize(committed);
+        out.push_bytes(b" budget=");
+        out.push_usize(budget);
+        out.push_bytes(b" reserve=");
+        out.push_usize(reserve);
+        out.push_bytes(b"\n");
+        out.flush();
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (requested, align, committed, budget, reserve);
+    }
+}
+
+#[cold]
+#[inline(never)]
+pub(crate) fn report_null_ptr_trap_stderr(cause: &str, size: usize, align: usize) {
+    #[cfg(unix)]
+    {
+        let mut out = RawStderrBuf::new();
+        out.push_bytes(b"trap: cause=");
+        out.push_bytes(cause.as_bytes());
+        out.push_bytes(b" size=");
+        out.push_usize(size);
+        out.push_bytes(b" align=");
+        out.push_usize(align);
+        out.push_bytes(b"\n");
+        out.flush();
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (cause, size, align);
+    }
+}
+
+#[cold]
+#[inline(never)]
+pub(crate) fn report_realloc_null_ptr_trap_stderr(size: usize, align: usize, new_size: usize) {
+    #[cfg(unix)]
+    {
+        let mut out = RawStderrBuf::new();
+        out.push_bytes(b"trap: cause=rusty_alloc::GlobalAlloc::realloc_null size=");
+        out.push_usize(size);
+        out.push_bytes(b" align=");
+        out.push_usize(align);
+        out.push_bytes(b" new_size=");
+        out.push_usize(new_size);
+        out.push_bytes(b"\n");
+        out.flush();
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (size, align, new_size);
+    }
+}
+
+#[cold]
+#[inline(never)]
+pub(crate) fn abort_with_cause(cause: &str) -> ! {
+    write_trap_stderr(cause);
+    abort()
+}
+
 #[cold]
 #[inline(never)]
 pub(crate) fn abort() -> ! {
@@ -263,7 +406,7 @@ pub(crate) struct NoUnwind;
 impl Drop for NoUnwind {
     #[cold]
     fn drop(&mut self) {
-        abort()
+        abort_with_cause("rusty_alloc::NoUnwind")
     }
 }
 

@@ -985,7 +985,7 @@ fn done_slot() -> prim::TlsSlot {
         // resource failure into a silent process-wide hang. Fail loudly and
         // deterministically instead, identically in debug and release.
         let Some(slot) = prim::TlsSlot::new(Some(thread_done_cb)) else {
-            crate::abort();
+            crate::abort_with_cause("rusty_alloc::init::tls_slot_exhausted");
         };
         RAW.store(slot.into_raw() + 1, Ordering::Release); // +1: 0 is the unset sentinel
     }

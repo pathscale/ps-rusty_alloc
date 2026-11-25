@@ -39,6 +39,10 @@ pub mod pflags {
     pub const HUGE_SEGMENT: u8 = 1 << 3;
     /// Page is tracked by `audit_trace` (routes frees through the slow path).
     pub const AUDIT_TRACED: u8 = 1 << 4;
+    /// Cross-thread free already purged and budget-credited the tail payload of this single-block page.
+    pub const REMOTE_PURGED: u8 = 1 << 5;
+    /// Single-block page has been freed remotely and is awaiting owner delayed-list drain.
+    pub const REMOTE_FREED: u8 = 1 << 6;
     /// Mask of everything the free fast path must NOT see.
     #[cfg(feature = "audit_trace")]
     pub const SLOW_FREE: u8 = HAS_ALIGNED | SINGLE_BLOCK | IN_FULL | HUGE_SEGMENT | AUDIT_TRACED;
@@ -862,10 +866,17 @@ pub unsafe fn remote_free(
                     .is_ok();
                 if claimed {
                     // SAFETY: while FREEING is held the abandoner cannot tear
-                    // the heap down (it spins us out first) — xheap is valid.
+                    // the heap down (it spins us out first), so xheap is valid.
                     unsafe {
                         let dl = (*page).xheap.load(Ordering::Acquire) as *const DelayedList;
                         ra_debug_assert!(!dl.is_null(), "DELAYED page without an owner heap");
+                        let flags = (*page).flags.load(Ordering::Acquire);
+                        if flags & pflags::SINGLE_BLOCK != 0 {
+                            (*page).flags.fetch_or(pflags::REMOTE_FREED, Ordering::Release);
+                            if cfg!(all(unix, not(miri))) && flags & pflags::HAS_ALIGNED == 0 {
+                                remote_purge_single_block(seg, page, block, flags);
+                            }
+                        }
                         loop {
                             let head = (*dl).head.load(Ordering::Acquire);
                             // A block that is already the list head is being
@@ -909,12 +920,11 @@ pub unsafe fn remote_free(
                         // SINGLE-BLOCK pages (large spans, huge segments) keep
                         // DELAYED: they are never scanned, so their only route
                         // to the owner is this list.
-                        let restore =
-                            if (*page).flags.load(Ordering::Relaxed) & pflags::SINGLE_BLOCK != 0 {
-                                XFLAG_DELAYED
-                            } else {
-                                XFLAG_NORMAL
-                            };
+                        let restore = if flags & pflags::SINGLE_BLOCK != 0 {
+                            XFLAG_DELAYED
+                        } else {
+                            XFLAG_NORMAL
+                        };
                         loop {
                             let y = xfree.load(Ordering::Acquire);
                             if xfree
@@ -990,6 +1000,85 @@ fn remote_double_free() {
     }
 }
 
+/// Purge and budget-credit the non-header slices of a `SINGLE_BLOCK` page on a
+/// cross-thread free while `XFLAG_FREEING` pins the page and before `block` is
+/// published on the owner's delayed list. Idempotent across teardown forwarding.
+///
+/// # Safety
+/// Caller must hold `XFLAG_FREEING` on `page` in `seg`, with `SINGLE_BLOCK` set
+/// and `HAS_ALIGNED` clear on `flags`, on a Unix host where `os::purge` never
+/// requires `os::commit`.
+#[cold]
+#[inline(never)]
+unsafe fn remote_purge_single_block(
+    seg: *mut crate::segment::Segment,
+    page: *mut Page,
+    block: *mut Block,
+    flags: u8,
+) {
+    use crate::types::{MEDIUM_PAGE_SLICES, SEGMENT_SLICE_SIZE};
+    if SEGMENT_SLICE_SIZE < crate::os::page_size() {
+        return;
+    }
+    // SAFETY: `XFLAG_FREEING` holds teardown and segment release back; `area`,
+    // `slice_count`, `guarded`, and `total_size` are immutable while live, and
+    // `[area + SEGMENT_SLICE_SIZE, ...)` is disjoint from `[block, block + 8)`.
+    unsafe {
+        let area = (*page).area;
+        if block.cast::<u8>() != area {
+            return;
+        }
+        if flags & pflags::HUGE_SEGMENT != 0 {
+            if (*seg).guarded || (*seg).total_size <= 2 * SEGMENT_SLICE_SIZE {
+                return;
+            }
+            let prev = (*page).flags.fetch_or(pflags::REMOTE_PURGED, Ordering::AcqRel);
+            if prev & pflags::REMOTE_PURGED != 0 {
+                return;
+            }
+            let purge_bytes = (*seg).total_size - 2 * SEGMENT_SLICE_SIZE;
+            if crate::os::purge(
+                area.add(SEGMENT_SLICE_SIZE),
+                purge_bytes,
+                crate::options::is_enabled(5),
+            )
+            .is_ok()
+            {
+                crate::budget::release(purge_bytes);
+            } else {
+                (*page).flags.fetch_and(!pflags::REMOTE_PURGED, Ordering::AcqRel);
+            }
+            return;
+        }
+        let len = (*page).slice_count as usize;
+        if len < MEDIUM_PAGE_SLICES {
+            return;
+        }
+        let should_purge = crate::budget::limit() != 0
+            || crate::options::get(15) >= 0
+            || len >= crate::heap::LARGE_CACHE_MAX_SLICES;
+        if !should_purge {
+            return;
+        }
+        let prev = (*page).flags.fetch_or(pflags::REMOTE_PURGED, Ordering::AcqRel);
+        if prev & pflags::REMOTE_PURGED != 0 {
+            return;
+        }
+        let purge_bytes = (len - 1) * SEGMENT_SLICE_SIZE;
+        if crate::os::purge(
+            area.add(SEGMENT_SLICE_SIZE),
+            purge_bytes,
+            crate::options::is_enabled(5),
+        )
+        .is_ok()
+        {
+            crate::budget::release(purge_bytes);
+        } else {
+            (*page).flags.fetch_and(!pflags::REMOTE_PURGED, Ordering::AcqRel);
+        }
+    }
+}
+
 /// Owner/abandoner flag transition, spinning out any in-flight FREEING.
 ///
 /// # Safety
@@ -1040,6 +1129,16 @@ pub unsafe fn page_collect(page: *mut Page) -> bool {
 pub unsafe fn page_collect_and_set_flag(page: *mut Page, flag: usize) {
     // SAFETY: forwarded contract.
     let _stole = unsafe { page_collect_impl::<true>(page, flag) };
+}
+
+/// As [`page_collect_and_set_flag`], returning whether a remote chain was stolen.
+///
+/// # Safety
+/// As [`page_collect`].
+#[inline]
+pub(crate) unsafe fn page_collect_and_set_flag_stole(page: *mut Page, flag: usize) -> bool {
+    // SAFETY: forwarded contract.
+    unsafe { page_collect_impl::<true>(page, flag) }
 }
 
 /// The body of both. `SET_FLAG` is a const parameter so neither caller pays a

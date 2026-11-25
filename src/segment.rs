@@ -621,6 +621,25 @@ pub fn segment_alloc(arena_id: i32) -> Result<*mut Segment, PrimError> {
 /// never read and a huge block's payload could overwrite.
 const RESIDENT_FREE_BUDGET: usize = 8;
 
+/// Purge a slice-bounded range, trimming inward if the host page exceeds a slice
+/// (`ra_small_profile` on 16 KiB-page hosts) so adjacent slices are never touched.
+#[inline]
+unsafe fn purge_slice_range(area: *mut u8, bytes: usize, decommits: bool) -> Option<bool> {
+    let ps = os::page_size();
+    if SEGMENT_SLICE_SIZE >= ps {
+        // SAFETY: caller guarantees `[area, area + bytes)` is slice-aligned and dead.
+        return unsafe { os::purge(area, bytes, decommits).ok() };
+    }
+    let mask = (1usize << (ps.trailing_zeros() & 63)) - 1;
+    let start = area.addr().checked_add(mask)? & !mask;
+    let end = area.addr().checked_add(bytes)? & !mask;
+    if end <= start {
+        return None;
+    }
+    // SAFETY: `[start, end)` is page-aligned and lies wholly inside `[area, area + bytes)`.
+    unsafe { os::purge(area.with_addr(start), end - start, decommits).ok() }
+}
+
 /// ps: on the way back to an arena, either count the chunk against the
 /// resident budget or purge what its tenant touched. Returns the state to
 /// free the chunk with.
@@ -629,12 +648,31 @@ const RESIDENT_FREE_BUDGET: usize = 8;
 /// `seg` is an empty, restored Normal segment about to be freed to an arena.
 unsafe fn park_or_purge(seg: *mut Segment) -> crate::arena::ChunkState {
     use crate::arena::{ChunkState, PARKED_RESIDENT};
-    if PARKED_RESIDENT.fetch_add(1, Ordering::Relaxed) < RESIDENT_FREE_BUDGET {
-        #[cfg(feature = "debug_checks")]
-        crate::debug::count_chunk(crate::debug::Chunk::Park);
-        return ChunkState::Parked;
+    // SAFETY: `seg` is exclusively owned and empty; inspect free-span state.
+    let already_clean = unsafe {
+        let hw = (*seg).next_free_slice as usize;
+        if hw <= HEADER_SLICES {
+            true
+        } else {
+            let s = (*seg).free_spans;
+            !(*seg).purged_any
+                && !s.is_null()
+                && (*s).next.is_null()
+                && (*s).purged
+                && (*s).slice_count as usize == hw - HEADER_SLICES
+        }
+    };
+    if already_clean {
+        return ChunkState::Plain;
     }
-    PARKED_RESIDENT.fetch_sub(1, Ordering::Relaxed);
+    if crate::options::get(15) < 0 && !crate::budget::under_pressure() {
+        if PARKED_RESIDENT.fetch_add(1, Ordering::Relaxed) < RESIDENT_FREE_BUDGET {
+            #[cfg(feature = "debug_checks")]
+            crate::debug::count_chunk(crate::debug::Chunk::Park);
+            return ChunkState::Parked;
+        }
+        PARKED_RESIDENT.fetch_sub(1, Ordering::Relaxed);
+    }
     #[cfg(feature = "debug_checks")]
     crate::debug::count_chunk(crate::debug::Chunk::Purge);
     // SAFETY: per contract; the range lies inside the segment.
@@ -643,7 +681,7 @@ unsafe fn park_or_purge(seg: *mut Segment) -> crate::arena::ChunkState {
         if hw > HEADER_SLICES {
             let base = seg.cast::<u8>().add(HEADER_SLICES * SEGMENT_SLICE_SIZE);
             let bytes = (hw - HEADER_SLICES) * SEGMENT_SLICE_SIZE;
-            if let Ok(recommit) = os::purge(base, bytes, crate::options::is_enabled(5))
+            if let Some(recommit) = purge_slice_range(base, bytes, crate::options::is_enabled(5))
                 && recommit
             {
                 return ChunkState::Decommitted;
@@ -667,6 +705,7 @@ unsafe fn restore_for_reuse(seg: *mut Segment) -> bool {
     // SAFETY: per contract; the range lies inside the segment's reservation.
     unsafe {
         if !((*seg).purged_any || (*seg).guarded) {
+            (*seg).tail_purged = false;
             return true;
         }
         let base = seg.cast::<u8>().add(HEADER_SLICES * SEGMENT_SLICE_SIZE);
@@ -702,19 +741,28 @@ pub unsafe fn segment_free(seg: *mut Segment) -> Result<(), PrimError> {
 /// # Safety
 /// `seg` must be a live Normal segment exclusively held by the caller.
 unsafe fn remaining_charged_bytes(seg: *const Segment) -> usize {
-    // SAFETY: caller exclusively owns `seg`; free spans store credited slices in `reserved`.
+    // SAFETY: caller exclusively owns `seg`; walk the tiled carved spans and tail.
     unsafe {
         let mut credited = 0usize;
-        let mut s = (*seg).free_spans;
-        while !s.is_null() {
-            credited += (*s).reserved as usize;
-            s = (*s).next;
+        let end = ((*seg).next_free_slice as usize).min(SLICES_PER_SEGMENT);
+        let base: *const Page = (&raw const (*seg).pages).cast();
+        let mut idx = HEADER_SLICES;
+        while idx < end {
+            let slot = base.add(idx);
+            let len = ((*slot).slice_count as usize).max(1);
+            if (*slot).block_size == 0 {
+                credited += (*slot).reserved as usize;
+            } else if (*slot).flags.load(Ordering::Acquire) & crate::page::pflags::REMOTE_PURGED
+                != 0
+            {
+                credited += len.saturating_sub(1);
+            }
+            idx += len;
         }
         if (*seg).tail_purged {
             let max_slices = (*seg).total_size / SEGMENT_SLICE_SIZE;
-            let hw = (*seg).next_free_slice as usize;
-            if hw < max_slices {
-                credited += max_slices - hw;
+            if end < max_slices {
+                credited += max_slices - end;
             }
         }
         let credited_bytes = credited * SEGMENT_SLICE_SIZE;
@@ -1060,7 +1108,7 @@ pub unsafe fn span_alloc(seg: *mut Segment, slices: usize) -> (*mut Page, bool) 
             if !crate::budget::try_take(bytes) {
                 return (ptr::null_mut(), false);
             }
-            if os::commit(page_area(seg, idx), bytes).is_err() {
+            if (*seg).purged_any && os::commit(page_area(seg, idx), bytes).is_err() {
                 crate::budget::release(bytes);
                 crate::stats::commit_failed();
                 return (ptr::null_mut(), false);
@@ -1107,6 +1155,9 @@ pub unsafe fn span_free(seg: *mut Segment, page: *mut Page) -> bool {
         // Where the freed span sat before any merge: its interiors already
         // point back to `freed_idx` (see `span_mark`).
         let (freed_idx, freed_len) = (idx, len);
+        let was_remote_purged = (*page).flags.load(Ordering::Acquire)
+            & crate::page::pflags::REMOTE_PURGED
+            != 0;
         (*seg).used_pages -= 1;
         // Scrub page state so a stale slot can't masquerade as live.
         (*page).block_size = 0;
@@ -1133,7 +1184,12 @@ pub unsafe fn span_free(seg: *mut Segment, page: *mut Page) -> bool {
         // `docs/plans/recommit-failure-ignored.md`, mechanism B. A spurious
         // flag costs only a re-commit of committed memory.
         let mut merged_purged = false;
-        let mut credited_slices = 0usize;
+        let mut neighbors_all_purged = true;
+        let mut credited_slices = if was_remote_purged {
+            freed_len.saturating_sub(1)
+        } else {
+            0
+        };
         let right = idx + len;
         if right < (*seg).next_free_slice as usize {
             let rslot: *mut Page = &raw mut (*seg).pages[right];
@@ -1142,6 +1198,7 @@ pub unsafe fn span_free(seg: *mut Segment, page: *mut Page) -> bool {
                 span_list_remove(seg, rslot);
                 len += (*rslot).slice_count as usize;
                 merged_purged |= (*rslot).purged;
+                neighbors_all_purged &= (*rslot).purged;
                 credited_slices += (*rslot).reserved as usize;
                 (*rslot).purged = false;
                 (*rslot).reserved = 0;
@@ -1160,6 +1217,7 @@ pub unsafe fn span_free(seg: *mut Segment, page: *mut Page) -> bool {
                 len += idx - lstart_idx;
                 idx = lstart_idx;
                 merged_purged |= (*lstart).purged;
+                neighbors_all_purged &= (*lstart).purged;
                 credited_slices += (*lstart).reserved as usize;
                 (*lstart).purged = false;
                 (*lstart).reserved = 0;
@@ -1175,22 +1233,26 @@ pub unsafe fn span_free(seg: *mut Segment, page: *mut Page) -> bool {
             freed_idx - idx
         };
         span_mark_free(seg, idx, len, from);
-        // PURGE the coalesced free span (the RSS lever): return its pages to
-        // the OS. Only worthwhile for multi-slice spans — a syscall costs
-        // more than the pages a single 64 KiB slice returns. The span is
-        // marked `purged` so reuse re-commits it; skipping that recommit is
-        // an access violation on Windows (MEM_DECOMMIT), which is how this
-        // was caught (2026-08-05).
-        // Length FIRST: it is in a register, the option is a table load, a
-        // bounds test and a sentinel test — and most freed spans are short, so
-        // most frees never need the option at all.
-        if len >= crate::types::MEDIUM_PAGE_SLICES && crate::options::get(15) >= 0 {
-            let area = page_area(seg, idx);
-            let bytes = len * SEGMENT_SLICE_SIZE;
+        // Purge the coalesced free span back to the OS when purging is enabled,
+        // or when a still-populated segment (`used_pages > 0`) frees a budgeted
+        // medium-or-larger span or a multi-megabyte large span (`>= 4 MiB`).
+        let should_purge = len >= crate::types::MEDIUM_PAGE_SLICES
+            && (crate::options::get(15) >= 0
+                || ((*seg).used_pages > 0
+                    && (crate::budget::limit() != 0
+                        || len >= crate::heap::LARGE_CACHE_MAX_SLICES)));
+        if should_purge {
+            let (purge_ptr, purge_bytes) = if was_remote_purged && neighbors_all_purged {
+                (page_area(seg, freed_idx), SEGMENT_SLICE_SIZE)
+            } else {
+                (page_area(seg, idx), len * SEGMENT_SLICE_SIZE)
+            };
             let decommits = crate::options::is_enabled(5); // purge_decommits
-            if os::purge(area, bytes, decommits).is_ok() {
+            if let Some(recommit) = purge_slice_range(purge_ptr, purge_bytes, decommits) {
                 (*seg).pages[idx].purged = true;
-                (*seg).purged_any = true;
+                if recommit {
+                    (*seg).purged_any = true;
+                }
                 let newly_purged = len.saturating_sub(credited_slices);
                 if newly_purged > 0 {
                     crate::budget::release(newly_purged * SEGMENT_SLICE_SIZE);
@@ -1199,10 +1261,9 @@ pub unsafe fn span_free(seg: *mut Segment, page: *mut Page) -> bool {
                 return true;
             }
         }
-        // Not re-purged as a whole (purging off by now, the span too small,
-        // or the purge failed): the merged span is backed only if every part
-        // was. Never cleared here: the start may already be flagged.
-        if merged_purged {
+        // Not re-purged as a whole: carry decommit tracking only when the OS
+        // actually left decommitted pages behind (`purged_any`).
+        if merged_purged && (*seg).purged_any {
             (*seg).pages[idx].purged = true;
         }
         (*seg).pages[idx].reserved = credited_slices as u32;
@@ -1261,9 +1322,11 @@ unsafe fn purge_free_spans_inner(seg: *mut Segment, purge_tail: bool) {
                 let idx = page_index(seg, s);
                 let area = page_area(seg, idx);
                 let bytes = len * SEGMENT_SLICE_SIZE;
-                if os::purge(area, bytes, decommits).is_ok() {
+                if let Some(recommit) = purge_slice_range(area, bytes, decommits) {
                     (*s).purged = true;
-                    (*seg).purged_any = true;
+                    if recommit {
+                        (*seg).purged_any = true;
+                    }
                     let newly_purged = len.saturating_sub(credited);
                     if newly_purged > 0 {
                         crate::budget::release(newly_purged * SEGMENT_SLICE_SIZE);
@@ -1279,9 +1342,11 @@ unsafe fn purge_free_spans_inner(seg: *mut Segment, purge_tail: bool) {
             if hw < max_slices {
                 let area = page_area(seg, hw);
                 let bytes = (max_slices - hw) * SEGMENT_SLICE_SIZE;
-                if os::purge(area, bytes, decommits).is_ok() {
+                if let Some(recommit) = purge_slice_range(area, bytes, decommits) {
                     (*seg).tail_purged = true;
-                    (*seg).purged_any = true;
+                    if recommit {
+                        (*seg).purged_any = true;
+                    }
                     (*seg).mem_is_zero = false;
                     crate::budget::release(bytes);
                 }
@@ -1303,7 +1368,7 @@ unsafe fn span_recommit(seg: *mut Segment, idx: usize, slices: usize, need_take:
         if take_bytes > 0 && !crate::budget::try_take(take_bytes) {
             return false;
         }
-        if !(*seg).pages[idx].purged {
+        if !(*seg).purged_any || !(*seg).pages[idx].purged {
             return true;
         }
         let area = page_area(seg, idx);
@@ -1556,58 +1621,95 @@ pub unsafe fn huge_free(seg: *mut Segment) -> Result<(), PrimError> {
     unsafe { huge_release(seg, true) }
 }
 
+/// Park or purge a multi-chunk Huge reservation before returning its chunks to an arena.
+///
+/// # Safety
+/// `seg` must be an unregistered, restored Huge segment owned by an arena.
+unsafe fn park_or_purge_huge(
+    seg: *mut Segment,
+    n_chunks: usize,
+    was_remote_purged: bool,
+) -> crate::arena::ChunkState {
+    use crate::arena::{ChunkState, PARKED_RESIDENT};
+    if !was_remote_purged
+        && n_chunks <= RESIDENT_FREE_BUDGET
+        && crate::options::get(15) < 0
+        && !crate::budget::under_pressure()
+    {
+        let mut cur = PARKED_RESIDENT.load(Ordering::Relaxed);
+        while cur + n_chunks <= RESIDENT_FREE_BUDGET {
+            match PARKED_RESIDENT.compare_exchange_weak(
+                cur,
+                cur + n_chunks,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => {
+                    #[cfg(feature = "debug_checks")]
+                    crate::debug::count_chunk(crate::debug::Chunk::Park);
+                    return ChunkState::Parked;
+                }
+                Err(actual) => cur = actual,
+            }
+        }
+    }
+    #[cfg(feature = "debug_checks")]
+    crate::debug::count_chunk(crate::debug::Chunk::Purge);
+    // SAFETY: per contract; `[seg, seg + purge_bytes)` lies inside the segment reservation.
+    unsafe {
+        let total_size = (*seg).total_size;
+        let purge_bytes = if was_remote_purged {
+            (2 * SEGMENT_SLICE_SIZE).min(total_size)
+        } else {
+            total_size
+        };
+        if let Ok(recommit) =
+            os::purge(seg.cast::<u8>(), purge_bytes, crate::options::is_enabled(5))
+            && recommit
+        {
+            return ChunkState::Decommitted;
+        }
+    }
+    ChunkState::Plain
+}
+
 /// Release a Huge reservation. Placement failure can reach this before
 /// publication, with only the segment scalars and the scrubbed slot live.
 unsafe fn huge_release(seg: *mut Segment, published: bool) -> Result<(), PrimError> {
     // SAFETY: per contract; reconstruct the OsBlock we allocated with.
     unsafe {
-        // SAME BARRIER AS `segment_free`, and this is the path that actually
-        // raced: a huge segment recycles through `chunk_free_n` WITHOUT going
-        // through `segment_free`, so guarding only there left the hole open.
-        // Every route by which memory can reach an arena needs it.
+        let mut was_remote_purged = false;
         if published {
             wait_no_remote_in_flight(seg);
             #[cfg(feature = "audit_trace")]
             crate::audit::check_altstack_unmap(seg.cast::<u8>(), (*seg).total_size);
             segment_map::unregister_range(seg.addr(), (*seg).total_size);
-            crate::budget::release((*seg).total_size);
+            was_remote_purged = (*seg).pages[1].flags.load(Ordering::Acquire)
+                & crate::page::pflags::REMOTE_PURGED
+                != 0;
+            let rem_charged = if was_remote_purged {
+                (2 * SEGMENT_SLICE_SIZE).min((*seg).total_size)
+            } else {
+                (*seg).total_size
+            };
+            crate::budget::release(rem_charged);
         }
-        // Arena-backed huge blocks recycle their contiguous chunks — but the
-        // memory must be handed back in a USABLE state: lift any guard-page
-        // protection and restore commitment first. Skipping this recycles an
-        // inaccessible page into the next tenant (the M8 P0).
-        //
-        // When that restore fails, the memory must not be recycled at all:
-        // released to the OS if it is a reservation of its own, retired in
-        // place (left marked used) if it is chunks of an arena.
-        // Only chunk-multiple segments can reach an arena and need the
-        // restore; a ragged one is released whole (or pooled, on wasm).
         let chunked = (*seg).total_size.is_multiple_of(SEGMENT_SIZE);
-        // With purging on, a freed huge block gives its pages back BEFORE its
-        // chunks rejoin the arena, exactly as `span_free` does for a span.
-        // It never did: arena memory is committed once and handed out as-is,
-        // so a dead 150 MB tensor stayed resident for the life of the process
-        // whatever `purge_delay` said — the unexplained ~150 MB of
-        // `docs/plans/huge-free-retention.md` (Whisper small's embedding is
-        // 152 MiB). Marked `purged_any`, so `restore_for_reuse` below
-        // re-commits it (checked since 2.2.3) and the next tenant gets
-        // demand-zero pages, not a decommitted range. A segment outside an
-        // arena is released whole below and needs none of this.
-        if chunked && crate::options::get(15) >= 0 && crate::arena::owns(seg.cast()) {
-            let base = seg.cast::<u8>().add(HEADER_SLICES * SEGMENT_SLICE_SIZE);
-            let bytes = (*seg).total_size - HEADER_SLICES * SEGMENT_SLICE_SIZE;
-            if os::purge(base, bytes, crate::options::is_enabled(5)).is_ok() {
-                (*seg).purged_any = true;
-            }
-        }
         let usable = !chunked || restore_for_reuse(seg);
         if chunked {
             if !usable {
                 if crate::arena::owns(seg.cast()) {
                     return Ok(());
                 }
-            } else if crate::arena::chunk_free_n(seg.cast(), (*seg).total_size / SEGMENT_SIZE) {
-                return Ok(());
+            } else if crate::arena::owns(seg.cast()) {
+                let n_chunks = (*seg).total_size / SEGMENT_SIZE;
+                let state = park_or_purge_huge(seg, n_chunks, was_remote_purged);
+                if crate::arena::chunk_free_n_state(seg.cast(), n_chunks, state) {
+                    return Ok(());
+                }
+                if state == crate::arena::ChunkState::Parked {
+                    crate::arena::PARKED_RESIDENT.fetch_sub(n_chunks, Ordering::Relaxed);
+                }
             }
         }
         // wasm: ragged (slice-granular) huge reservations recycle through

@@ -579,6 +579,8 @@ impl Heap {
         IN_OOM_RETRY.with(|c| c.set(true));
         // SAFETY: owner thread; `collect_inner` allocates nothing.
         unsafe { self.collect_inner(true, true) };
+        crate::init::abandoned_purge_all();
+        crate::arena::purge_free_chunks();
         let r = self.malloc_generic_once(size);
         IN_OOM_RETRY.with(|c| c.set(false));
         r
@@ -729,10 +731,12 @@ impl Heap {
         let left = self.generic_countdown.wrapping_sub(1);
         self.generic_countdown = left;
         if left == usize::MAX {
-            self.generic_countdown =
+            let period =
                 crate::options::get_clamp(crate::options::GENERIC_COLLECT, 1, 1_000_000) as usize;
+            let pressured = crate::budget::under_pressure();
+            self.generic_countdown = if pressured { period.min(256) } else { period };
             // SAFETY: owner thread, and `collect_inner` allocates nothing.
-            unsafe { self.collect_inner(false, false) };
+            unsafe { self.collect_inner(pressured, pressured) };
         }
         if size > MEDIUM_OBJ_SIZE_MAX {
             let r = if size <= LARGE_OBJ_SIZE_MAX {
@@ -1578,7 +1582,8 @@ impl Heap {
     #[cold]
     #[inline(never)]
     unsafe fn drain_delayed(&mut self) {
-        // SAFETY: forwarded contract — blocks on the list are dead blocks of
+        self.saw_remote_free = true;
+        // SAFETY: forwarded contract: blocks on the list are dead blocks of
         // pages we own.
         unsafe {
             let mut b = (*self.delayed).head.swap(0, Ordering::AcqRel) as *mut Block;
@@ -1825,24 +1830,21 @@ impl Heap {
                 q = q.wrapping_add(1);
             }
             // On a forced live collect (`collect(true)`), release every parked empty Normal
-            // segment and purge/credit free slack on non-empty segments when budgeted.
+            // segment and purge/credit all free spans and uncarved tails on surviving segments.
             if force && reclaim {
-                let purge_live_slack = crate::budget::limit() != 0 || crate::options::get(15) >= 0;
-                if self.empty_segments > 0 || purge_live_slack {
-                    let mut cur = &raw mut self.segments;
-                    while !(*cur).is_null() {
-                        let seg = *cur;
-                        if (*seg).kind == SegmentKind::Normal && (*seg).used_pages == 0 {
-                            *cur = (*seg).next;
-                            let _ = segment::segment_free(seg);
-                            self.stats.segments_freed += 1;
-                            self.empty_segments = self.empty_segments.saturating_sub(1);
-                        } else {
-                            if purge_live_slack && (*seg).kind == SegmentKind::Normal {
-                                segment::purge_free_spans(seg);
-                            }
-                            cur = &raw mut (*seg).next;
+                let mut cur = &raw mut self.segments;
+                while !(*cur).is_null() {
+                    let seg = *cur;
+                    if (*seg).kind == SegmentKind::Normal && (*seg).used_pages == 0 {
+                        *cur = (*seg).next;
+                        let _ = segment::segment_free(seg);
+                        self.stats.segments_freed += 1;
+                        self.empty_segments = self.empty_segments.saturating_sub(1);
+                    } else {
+                        if (*seg).kind == SegmentKind::Normal {
+                            segment::purge_free_spans_all(seg);
                         }
+                        cur = &raw mut (*seg).next;
                     }
                 }
             }
@@ -2030,7 +2032,7 @@ impl Heap {
             // behind it, after which this heap released every empty segment
             // instead of keeping one.
             if !retired_any && (*seg).used_pages == 0 {
-                if self.empty_segments == 0 {
+                if self.empty_segments == 0 && !crate::budget::under_pressure() {
                     self.empty_segments = 1;
                 } else if self.remove_segment(seg) {
                     // Releasing here is sound: `used_pages` counts CARVED spans
@@ -2194,7 +2196,9 @@ impl Heap {
                     if (*pg).flags.load(Ordering::Relaxed) & pflags::IN_FULL != 0 {
                         (*pg).flags.fetch_and(!pflags::IN_FULL, Ordering::Relaxed);
                         queue_remove(&raw mut self.pages[BIN_FULL], pg);
-                        page_set_flag(pg, XFLAG_NORMAL);
+                        if crate::page::page_collect_and_set_flag_stole(pg, XFLAG_NORMAL) {
+                            self.saw_remote_free = true;
+                        }
                         let bin = (*pg).bin as usize;
                         // `update_direct` is needed ONLY when the queue was
                         // empty, because that is the only way a push to the
@@ -2258,22 +2262,18 @@ impl Heap {
             if !old.is_null() {
                 let _ = self.retire_span(segment_of(old.cast::<u8>()), old); // terminal: `old` and its segment are not touched after
             }
-            // Cache only a LONE free: the first since the last
-            // large allocation, which is the alloc/free loop the
-            // cache serves. A run of large frees is a teardown
-            // (dropping a model, a batch, a request's buffers),
-            // and a span cached at its end is refilled out of
-            // address order by the next load, which then spills
-            // into a fresh segment: a same-thread model swap
-            // peaked at 1.04 models instead of 1.01 until this
-            // (2026-10-07 validation sweep). Flushing on a size
-            // miss alone did not fix it.
             let lone = !self.large_freed;
             self.large_freed = true;
+            let flags = (*pg).flags.load(Ordering::Acquire);
             if lone
+                && flags & pflags::REMOTE_PURGED == 0
                 && (*pg).slice_count as usize <= LARGE_CACHE_MAX_SLICES
                 && crate::options::get(15) < 0
+                && !crate::budget::under_pressure()
             {
+                if flags & pflags::REMOTE_FREED != 0 {
+                    (*pg).flags.fetch_and(!pflags::REMOTE_FREED, Ordering::Relaxed);
+                }
                 (*pg).used = 0;
                 self.large_cache = pg;
                 return;
@@ -2284,7 +2284,7 @@ impl Heap {
 
     /// Return a span to its segment; release the segment when it empties.
     ///
-    /// **Returns `false` when the SEGMENT was released** — `seg` is unmapped and
+    /// **Returns `false` when the SEGMENT was released**, so `seg` is unmapped and
     /// the caller must not touch it again. Retiring the last span of a segment
     /// is the normal way a segment dies, so this is a routine outcome, not an
     /// error path.
@@ -2292,7 +2292,7 @@ impl Heap {
     /// # Safety
     /// Heap lock held; `pg` is an unqueued span-start of `seg` with no live
     /// blocks.
-    #[must_use = "false means the segment was released — touching it then is a use-after-free"]
+    #[must_use = "false means the segment was released; touching it then is a use-after-free"]
     unsafe fn retire_span(&mut self, seg: *mut Segment, pg: *mut Page) -> bool {
         // SAFETY: forwarded contract.
         unsafe {
@@ -2303,8 +2303,8 @@ impl Heap {
             }
             self.stats.pages_retired += 1;
             if (*seg).used_pages == 0 {
-                if self.empty_segments == 0 {
-                    // Park one empty segment for reuse (stays in the list —
+                if self.empty_segments == 0 && !crate::budget::under_pressure() {
+                    // Park one empty segment for reuse (stays in the list;
                     // span_from_segments will find its full free span).
                     self.empty_segments = 1;
                 } else if self.remove_segment(seg) {

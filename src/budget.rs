@@ -62,6 +62,13 @@ pub fn reserve() -> usize {
     RESERVE.load(Ordering::SeqCst)
 }
 
+/// Whether live segment usage currently exceeds half of an enabled budget.
+#[inline]
+pub(crate) fn under_pressure() -> bool {
+    let lim = LIMIT.load(Ordering::Relaxed);
+    lim != 0 && IN_USE.load(Ordering::Relaxed) > (lim >> 1)
+}
+
 /// Admit a fully prepared segment immediately before infallible publication.
 pub(crate) fn try_take(bytes: usize) -> bool {
     let mut old = IN_USE.load(Ordering::SeqCst);

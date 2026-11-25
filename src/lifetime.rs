@@ -94,6 +94,11 @@ fn inspect_segment(seg: *const Segment, cur_gen: u64, table: &mut [SurvivorRow; 
         let kind = ptr::read_volatile(&raw const (*seg).kind);
         if kind == SegmentKind::Huge {
             let pg: *const Page = &raw const (*seg).pages[1];
+            let flags = (*pg).flags.load(Ordering::Acquire);
+            if flags & (crate::page::pflags::REMOTE_PURGED | crate::page::pflags::REMOTE_FREED) != 0
+            {
+                return;
+            }
             let used = ptr::read_volatile(&raw const (*pg).used);
             let bsize = ptr::read_volatile(&raw const (*pg).block_size);
             if used > 0 && bsize > 0 {
@@ -117,7 +122,12 @@ fn inspect_segment(seg: *const Segment, cur_gen: u64, table: &mut [SurvivorRow; 
             let len = (ptr::read_volatile(&raw const (*slot).slice_count) as usize).max(1);
             let bsize = ptr::read_volatile(&raw const (*slot).block_size);
             let used = ptr::read_volatile(&raw const (*slot).used);
-            if bsize > 0 && used > 0 {
+            let flags = (*slot).flags.load(Ordering::Acquire);
+            if bsize > 0
+                && used > 0
+                && flags & (crate::page::pflags::REMOTE_PURGED | crate::page::pflags::REMOTE_FREED)
+                    == 0
+            {
                 let g = segment::page_generation_at(seg, idx);
                 if g < cur_gen {
                     let committed = len.min(SLICES_PER_SEGMENT - idx) * SEGMENT_SLICE_SIZE;

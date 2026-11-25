@@ -776,33 +776,52 @@ pub fn chunk_free(p: *mut u8) -> bool {
     chunk_free_n(p, 1)
 }
 
-/// ps: return one chunk to its arena with a state for its next claimer
-/// (see [`ChunkState`]). The state bit is published BEFORE the `used` bit is
-/// released, so the claim that observes the chunk free observes its state.
-/// False when `p` is not an arena chunk; the state is then not recorded.
-pub(crate) fn chunk_free_state(p: *mut u8, state: ChunkState) -> bool {
+/// ps: return `n` contiguous chunks to their arena with a state for their next
+/// claimer (see [`ChunkState`]). Each chunk's state bit is published before its
+/// `used` bit is cleared, so any claimer observing a free chunk observes its
+/// state. False when `[p, p + n * SEGMENT_SIZE)` is not a valid arena range.
+pub(crate) fn chunk_free_n_state(p: *mut u8, n: usize, state: ChunkState) -> bool {
     if state == ChunkState::Plain {
-        return chunk_free(p);
+        return chunk_free_n(p, n);
+    }
+    if n == 0 {
+        return false;
     }
     let Some((a, off, chunks)) = find_arena(p.addr()) else {
         return false;
     };
-    if !off.is_multiple_of(SEGMENT_SIZE) || off / SEGMENT_SIZE >= chunks {
+    if !off.is_multiple_of(SEGMENT_SIZE) {
         return false;
     }
-    let j = off / SEGMENT_SIZE;
-    let (w, m) = (j / WORD_BITS, (1 as BitWord) << (j % WORD_BITS));
-    // SAFETY: live descriptor; `j` lies inside its live chunks.
+    let start = off / SEGMENT_SIZE;
+    let Some(end) = start.checked_add(n) else {
+        return false;
+    };
+    if end > chunks {
+        return false;
+    }
+    // SAFETY: live descriptor; `start..end` lies inside its live chunks.
     unsafe {
         let bits = if state == ChunkState::Parked {
             &(*a).parked
         } else {
             &(*a).decommitted
         };
-        bits[w].fetch_or(m, Ordering::Release);
-        (*a).used[w].fetch_and(!m, Ordering::AcqRel);
+        for j in start..end {
+            let (w, m) = (j / WORD_BITS, (1 as BitWord) << (j % WORD_BITS));
+            bits[w].fetch_or(m, Ordering::Release);
+            (*a).used[w].fetch_and(!m, Ordering::AcqRel);
+        }
     }
     true
+}
+
+/// ps: return one chunk to its arena with a state for its next claimer
+/// (see [`ChunkState`]). The state bit is published BEFORE the `used` bit is
+/// released, so the claim that observes the chunk free observes its state.
+/// False when `p` is not an arena chunk; the state is then not recorded.
+pub(crate) fn chunk_free_state(p: *mut u8, state: ChunkState) -> bool {
+    chunk_free_n_state(p, 1, state)
 }
 
 /// Adopt an OS block that cannot be returned to the host, making its memory

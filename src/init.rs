@@ -689,7 +689,7 @@ pub(crate) fn visit_all_segments_unlocked(f: &mut dyn FnMut(*const Segment)) {
                                 }
                                 seen += 1;
                                 steps += 1;
-                                seg = ptr::read_volatile(&raw const (*seg).next);
+                                seg = ptr::read_volatile(&raw const (*seg).next) as *const Segment;
                             }
                         }
                     }

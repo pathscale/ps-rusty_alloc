@@ -23,6 +23,7 @@ use core::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
 pub mod hold;
 pub(crate) mod raw;
 pub mod stack;
+pub mod touch;
 
 pub use hold::{HoldRow, hold_clock, hold_report, write_hold_report};
 pub use stack::StackId;

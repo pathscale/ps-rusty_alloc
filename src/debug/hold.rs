@@ -47,6 +47,26 @@ struct Slot {
     last_alloc_clock: AtomicU64,
 }
 
+impl Slot {
+    const fn new() -> Self {
+        Self {
+            key: AtomicU64::new(0),
+            allocs: AtomicU64::new(0),
+            frees: AtomicU64::new(0),
+            bytes_allocated: AtomicU64::new(0),
+            live_bytes: AtomicU64::new(0),
+            peak_live_bytes: AtomicU64::new(0),
+            byte_ticks_freed: AtomicU64::new(0),
+            max_hold: AtomicU64::new(0),
+            last_alloc_clock: AtomicU64::new(0),
+        }
+    }
+}
+
+/// Fallback row for allocations with `StackId::NONE` (capture off, empty walk,
+/// or stack depot full) and for sites that overflow all table levels.
+static NO_STACK_SLOT: Slot = Slot::new();
+
 #[allow(
     clippy::declare_interior_mutable_const,
     reason = "array initialiser only"
@@ -188,6 +208,28 @@ fn find_existing(site: StackId) -> Option<&'static Slot> {
     None
 }
 
+#[inline]
+fn record_alloc(slot: &Slot, sz: u64, now: u64) {
+    slot.allocs.fetch_add(1, Ordering::Relaxed);
+    slot.bytes_allocated.fetch_add(sz, Ordering::Relaxed);
+    let site_live = slot
+        .live_bytes
+        .fetch_add(sz, Ordering::Relaxed)
+        .wrapping_add(sz);
+    slot.peak_live_bytes
+        .fetch_max(site_live, Ordering::Relaxed);
+    slot.last_alloc_clock.fetch_max(now, Ordering::Relaxed);
+}
+
+#[inline]
+fn record_free(slot: &Slot, sz: u64, hold: u64) {
+    slot.frees.fetch_add(1, Ordering::Relaxed);
+    slot.live_bytes.fetch_sub(sz, Ordering::Relaxed);
+    slot.byte_ticks_freed
+        .fetch_add(sz.saturating_mul(hold), Ordering::Relaxed);
+    slot.max_hold.fetch_max(hold, Ordering::Relaxed);
+}
+
 /// Advance the global clock, update global live/peak totals and the site's
 /// row, and return the clock value to store in the block header.
 pub(super) fn on_alloc(site: StackId, size: usize) -> u64 {
@@ -206,19 +248,15 @@ pub(super) fn on_alloc(site: StackId, size: usize) -> u64 {
             Err(cur) => peak = cur,
         }
     }
-    if let Some(slot) = find_or_insert(site) {
-        slot.allocs.fetch_add(1, Ordering::Relaxed);
-        slot.bytes_allocated.fetch_add(sz, Ordering::Relaxed);
-        let site_live = slot
-            .live_bytes
-            .fetch_add(sz, Ordering::Relaxed)
-            .wrapping_add(sz);
-        slot.peak_live_bytes
-            .fetch_max(site_live, Ordering::Relaxed);
-        slot.last_alloc_clock.fetch_max(now, Ordering::Relaxed);
+    let slot = if site.is_none() {
+        &NO_STACK_SLOT
+    } else if let Some(slot) = find_or_insert(site) {
+        slot
     } else {
         OVERFLOW.fetch_add(1, Ordering::Relaxed);
-    }
+        &NO_STACK_SLOT
+    };
+    record_alloc(slot, sz, now);
     now
 }
 
@@ -229,13 +267,14 @@ pub(super) fn on_free(site: StackId, size: usize, alloc_clock: u64) {
     let now = CLOCK.load(Ordering::Relaxed);
     let hold = now.saturating_sub(alloc_clock);
     GLOBAL_LIVE.fetch_sub(sz, Ordering::Relaxed);
-    if let Some(slot) = find_existing(site) {
-        slot.frees.fetch_add(1, Ordering::Relaxed);
-        slot.live_bytes.fetch_sub(sz, Ordering::Relaxed);
-        slot.byte_ticks_freed
-            .fetch_add(sz.saturating_mul(hold), Ordering::Relaxed);
-        slot.max_hold.fetch_max(hold, Ordering::Relaxed);
-    }
+    let slot = if site.is_none() {
+        &NO_STACK_SLOT
+    } else if let Some(slot) = find_existing(site) {
+        slot
+    } else {
+        &NO_STACK_SLOT
+    };
+    record_free(slot, sz, hold);
 }
 
 /// Current value of the process-wide allocation clock (cumulative requested
@@ -244,8 +283,65 @@ pub fn hold_clock() -> u64 {
     CLOCK.load(Ordering::Relaxed)
 }
 
+fn slot_to_row(site: StackId, slot: &Slot, clock_now: u64) -> Option<HoldRow> {
+    let allocs = slot.allocs.load(Ordering::Relaxed);
+    let frees = slot.frees.load(Ordering::Relaxed);
+    if allocs == 0 && frees == 0 {
+        return None;
+    }
+    let live_bytes = slot.live_bytes.load(Ordering::Relaxed);
+    let last_alloc_clock = slot.last_alloc_clock.load(Ordering::Relaxed);
+    let byte_ticks_freed = slot.byte_ticks_freed.load(Ordering::Relaxed);
+    let live_ticks = live_bytes.saturating_mul(clock_now.saturating_sub(last_alloc_clock));
+    Some(HoldRow {
+        site,
+        allocs,
+        frees,
+        bytes_allocated: slot.bytes_allocated.load(Ordering::Relaxed),
+        live_bytes,
+        peak_live_bytes: slot.peak_live_bytes.load(Ordering::Relaxed),
+        byte_ticks: byte_ticks_freed.saturating_add(live_ticks),
+        max_hold: slot.max_hold.load(Ordering::Relaxed),
+    })
+}
+
+fn sum_row_live_bytes() -> u64 {
+    let mut total = 0u64;
+    if NO_STACK_SLOT.allocs.load(Ordering::Relaxed) != 0
+        || NO_STACK_SLOT.frees.load(Ordering::Relaxed) != 0
+    {
+        total = total.saturating_add(NO_STACK_SLOT.live_bytes.load(Ordering::Relaxed));
+    }
+    for level in 0..LEVELS {
+        let base = level_ptr(level, false);
+        if base.is_null() {
+            break;
+        }
+        let cap = BASE_CAP << level;
+        for idx in 0..cap {
+            // SAFETY: `base` points to `cap` `Slot`s mapped for the life of
+            // the process, and `idx < cap`.
+            let slot = unsafe { &*base.add(idx) };
+            if slot.key.load(Ordering::Acquire) == 0 {
+                continue;
+            }
+            if slot.allocs.load(Ordering::Relaxed) == 0
+                && slot.frees.load(Ordering::Relaxed) == 0
+            {
+                continue;
+            }
+            total = total.saturating_add(slot.live_bytes.load(Ordering::Relaxed));
+        }
+    }
+    total
+}
+
 fn hold_report_at(clock_now: u64, f: &mut dyn FnMut(&HoldRow)) -> u64 {
     let mut rows = 0u64;
+    if let Some(row) = slot_to_row(StackId::NONE, &NO_STACK_SLOT, clock_now) {
+        f(&row);
+        rows += 1;
+    }
     for level in 0..LEVELS {
         let base = level_ptr(level, false);
         if base.is_null() {
@@ -260,27 +356,10 @@ fn hold_report_at(clock_now: u64, f: &mut dyn FnMut(&HoldRow)) -> u64 {
             if key == 0 {
                 continue;
             }
-            let allocs = slot.allocs.load(Ordering::Relaxed);
-            let frees = slot.frees.load(Ordering::Relaxed);
-            if allocs == 0 && frees == 0 {
-                continue;
+            if let Some(row) = slot_to_row(StackId((key - 1) as u32), slot, clock_now) {
+                f(&row);
+                rows += 1;
             }
-            let live_bytes = slot.live_bytes.load(Ordering::Relaxed);
-            let last_alloc_clock = slot.last_alloc_clock.load(Ordering::Relaxed);
-            let byte_ticks_freed = slot.byte_ticks_freed.load(Ordering::Relaxed);
-            let live_ticks = live_bytes.saturating_mul(clock_now.saturating_sub(last_alloc_clock));
-            let row = HoldRow {
-                site: StackId((key - 1) as u32),
-                allocs,
-                frees,
-                bytes_allocated: slot.bytes_allocated.load(Ordering::Relaxed),
-                live_bytes,
-                peak_live_bytes: slot.peak_live_bytes.load(Ordering::Relaxed),
-                byte_ticks: byte_ticks_freed.saturating_add(live_ticks),
-                max_hold: slot.max_hold.load(Ordering::Relaxed),
-            };
-            f(&row);
-            rows += 1;
         }
     }
     rows
@@ -382,7 +461,7 @@ impl FdWriter {
 /// allocating.
 ///
 /// Header line:
-/// `#hold v1 clock=<now> peak_live=<bytes> peak_clock=<clock> overflow=<n>`
+/// `#hold v1 clock=<now> peak_live=<bytes> peak_clock=<clock> overflow=<n> rows_live=<bytes> depot_stacks=<n> depot_bytes=<bytes>`
 ///
 /// Each subsequent line is tab-separated:
 /// `site\tallocs\tfrees\tbytes_allocated\tlive_bytes\tpeak_live_bytes\tbyte_ticks\tmax_hold\t<stack>`
@@ -393,6 +472,8 @@ pub fn write_hold_report(fd: i32, max_frames: usize) {
     let peak_live = PEAK_LIVE.load(Ordering::Relaxed);
     let peak_clock = PEAK_CLOCK.load(Ordering::Relaxed);
     let overflow = OVERFLOW.load(Ordering::Relaxed);
+    let rows_live = sum_row_live_bytes();
+    let (depot_stacks, depot_bytes) = stack::depot_usage();
     let mut w = FdWriter::new(fd);
     w.push_bytes(b"#hold v1 clock=");
     w.push_u64(now);
@@ -402,6 +483,12 @@ pub fn write_hold_report(fd: i32, max_frames: usize) {
     w.push_u64(peak_clock);
     w.push_bytes(b" overflow=");
     w.push_u64(overflow);
+    w.push_bytes(b" rows_live=");
+    w.push_u64(rows_live);
+    w.push_bytes(b" depot_stacks=");
+    w.push_u64(depot_stacks as u64);
+    w.push_bytes(b" depot_bytes=");
+    w.push_u64(depot_bytes as u64);
     w.push_bytes(b"\n");
     let _ = hold_report_at(now, &mut |row| {
         w.push_u64(u64::from(row.site.0));
@@ -421,17 +508,21 @@ pub fn write_hold_report(fd: i32, max_frames: usize) {
         w.push_u64(row.max_hold);
         w.push_bytes(b"\t");
         let fr = stack::frames(row.site);
-        for (i, &addr) in fr.iter().take(max_frames).enumerate() {
-            if i > 0 {
-                w.push_bytes(b" ");
-            }
-            if let Some((name, base)) = stack::image_of(addr) {
-                w.push_bytes(name.as_bytes());
-                w.push_bytes(b"+0x");
-                w.push_hex(addr.saturating_sub(base) as u64);
-            } else {
-                w.push_bytes(b"0x");
-                w.push_hex(addr as u64);
+        if fr.is_empty() {
+            w.push_bytes(b"<no-stack>");
+        } else {
+            for (i, &addr) in fr.iter().take(max_frames).enumerate() {
+                if i > 0 {
+                    w.push_bytes(b" ");
+                }
+                if let Some((name, base)) = stack::image_of(addr) {
+                    w.push_bytes(name.as_bytes());
+                    w.push_bytes(b"+0x");
+                    w.push_hex(addr.saturating_sub(base) as u64);
+                } else {
+                    w.push_bytes(b"0x");
+                    w.push_hex(addr as u64);
+                }
             }
         }
         w.push_bytes(b"\n");

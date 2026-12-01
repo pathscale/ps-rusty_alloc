@@ -20,9 +20,11 @@ use core::fmt;
 use core::hash::Hasher;
 use core::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
 
+pub mod hold;
 pub(crate) mod raw;
 pub mod stack;
 
+pub use hold::{HoldRow, hold_clock, hold_report, write_hold_report};
 pub use stack::StackId;
 
 /// What a check found.
@@ -466,11 +468,11 @@ pub fn capture() -> StackId {
 }
 
 // ---------------------------------------------------------------------------
-// Block layout: [header 64 B][user size B][canary 8 B]
+// Block layout: [header 80 B][user size B][canary 8 B]
 // ---------------------------------------------------------------------------
 
 /// Header bytes in front of every debug block.
-const HDR: usize = 64;
+const HDR: usize = 80;
 /// Canary bytes after every debug block.
 const TRAILER: usize = 8;
 /// Fill of a fresh, non-zeroed allocation (mimalloc's `MI_DEBUG_UNINIT`).
@@ -496,6 +498,7 @@ struct Header {
     next: *mut u8,
     seq: u64,
     size: u64,
+    alloc_clock: u64,
     alloc_stack: u32,
     free_stack: u32,
     alloc_tid: u32,
@@ -513,12 +516,20 @@ struct Header {
 const _: () = assert!(core::mem::size_of::<Header>() <= HDR);
 
 impl Header {
-    const fn live(seq: u64, size: usize, align: usize, stack: StackId, tid: u32) -> Self {
+    const fn live(
+        seq: u64,
+        size: usize,
+        align: usize,
+        stack: StackId,
+        tid: u32,
+        alloc_clock: u64,
+    ) -> Self {
         Self {
             prev: core::ptr::null_mut(),
             next: core::ptr::null_mut(),
             seq,
             size: size as u64,
+            alloc_clock,
             alloc_stack: stack.0,
             free_stack: 0,
             alloc_tid: tid,
@@ -546,6 +557,7 @@ fn checksum(key: [u64; 2], user: usize, h: &Header) -> u64 {
     mac.write_usize(h.next.addr());
     mac.write_u64(h.seq);
     mac.write_u64(h.size);
+    mac.write_u64(h.alloc_clock);
     mac.write_u64(
         (u64::from(h.destroyable) << 56)
             | (u64::from(h.align_log2) << 48)
@@ -909,6 +921,7 @@ pub(crate) unsafe fn forget_heap(heap: &crate::heap::Heap) {
                     owned |= seg == target;
                 }
                 if owned {
+                    hold::on_free(StackId(h.alloc_stack), h.size as usize, h.alloc_clock);
                     // SAFETY: h is an authenticated member of the locked shard.
                     if !unsafe { unlink(s, &h) }.is_null() {
                         break;
@@ -1027,7 +1040,8 @@ unsafe fn alloc_block(
             d.seq.set(s);
             (s, thread_no(d))
         });
-        let mut h = Header::live(seq, size, align, st, tid);
+        let alloc_clock = hold::on_alloc(st, size);
+        let mut h = Header::live(seq, size, align, st, tid, alloc_clock);
         h.destroyable = destroyable;
         if raw {
             h.state = LIVE_RAW;
@@ -1255,6 +1269,7 @@ unsafe fn release(p: *mut u8, h: Header, st: StackId) {
         if let Some(d) = d {
             count(d, |c| c.on_free(size));
         }
+        hold::on_free(StackId(h.alloc_stack), size, h.alloc_clock);
         let limit = quarantine_limit();
         // Destroyable heaps can reclaim their segments without access to
         // another thread's queue. Unnumbered queues cannot identify an owner.

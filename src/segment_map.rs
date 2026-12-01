@@ -396,6 +396,31 @@ pub fn contains(p: *const u8) -> bool {
     }
 }
 
+/// Whether `addr` lies inside a registered window, taking a raw integer address
+/// directly without a pointer provenance cast.
+#[inline(always)]
+#[allow(dead_code)]
+pub(crate) fn is_claimed(addr: usize) -> bool {
+    if crate::ONE_REGION {
+        return crate::prim::fixed::region_contains(addr);
+    }
+    #[cfg(all(target_arch = "wasm32", not(miri)))]
+    {
+        base_table::get(addr) != 0
+    }
+    #[cfg(all(ra_small_profile, not(all(target_arch = "wasm32", not(miri)))))]
+    {
+        range_table::contains(addr)
+    }
+    #[cfg(all(not(ra_small_profile), not(all(target_arch = "wasm32", not(miri)))))]
+    {
+        match locate(addr) {
+            Some((w, bit)) => MAP[w].load(Ordering::Relaxed) & bit != 0,
+            None => false,
+        }
+    }
+}
+
 /// Does the segment resolved from `p` have a registered header?
 #[cfg(feature = "debug_checks")]
 pub(crate) fn contains_segment_start(p: *const u8) -> bool {

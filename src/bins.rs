@@ -140,7 +140,7 @@ pub(crate) fn aligned_at_from(base: usize, offset: usize, align: usize) -> Optio
 /// Derived, never transcribed. The `odd == 1` entry is exactly `2^32`, so the
 /// same multiply-high returns `m` unchanged and needs no special case — which
 /// is what makes the lookup branchless.
-const RECIP32: [u64; 4] = [recip32(1), recip32(3), recip32(5), recip32(7)];
+pub(crate) const RECIP32: [u64; 4] = [recip32(1), recip32(3), recip32(5), recip32(7)];
 
 const fn recip32(d: u64) -> u64 {
     (1u64 << 32).div_ceil(d)

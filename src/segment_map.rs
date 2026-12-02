@@ -17,6 +17,17 @@
 #[cfg(all(not(ra_small_profile), not(all(target_arch = "wasm32", not(miri)))))]
 use core::sync::atomic::{AtomicU32, Ordering};
 
+#[cfg(feature = "debug_checks")]
+use core::sync::atomic::AtomicUsize;
+
+// Conservative high-water bounds for the touch trampoline. Never shrink
+// them on unregister: a concurrent mapping must not be excluded, and holes
+// within the bounds are rejected by the segment map on the slow path.
+#[cfg(feature = "debug_checks")]
+pub(crate) static MIN_HEAP_ADDR: AtomicUsize = AtomicUsize::new(usize::MAX);
+#[cfg(feature = "debug_checks")]
+pub(crate) static MAX_HEAP_ADDR: AtomicUsize = AtomicUsize::new(0);
+
 use crate::segment::Segment;
 use crate::types::SEGMENT_SIZE;
 
@@ -315,6 +326,13 @@ fn walk_windows(base: usize, size: usize, mut op: impl FnMut(usize, u32)) {
 /// Register every 32 MiB window overlapped by `[base, base+size)`
 /// (on wasm: every 64 KiB slice, in the base table).
 pub fn register_range(base: usize, size: usize) {
+    #[cfg(feature = "debug_checks")]
+    {
+        // Widen before publishing ownership, including in ONE_REGION builds.
+        use core::sync::atomic::Ordering;
+        MIN_HEAP_ADDR.fetch_min(base, Ordering::Relaxed);
+        MAX_HEAP_ADDR.fetch_max(base.saturating_add(size.max(1)), Ordering::Relaxed);
+    }
     // One region: membership is the region's own bounds (`prim::fixed::
     // region_contains`), so there is nothing to record and the small
     // profile's range table -- two 256-byte arrays of `.bss`, a lock, and a

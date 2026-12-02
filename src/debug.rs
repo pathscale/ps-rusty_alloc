@@ -469,11 +469,11 @@ pub fn capture() -> StackId {
 }
 
 // ---------------------------------------------------------------------------
-// Block layout: [header 80 B][user size B][canary 8 B]
+// Block layout: [header 96 B][user size B][canary 8 B]
 // ---------------------------------------------------------------------------
 
 /// Header bytes in front of every debug block.
-const HDR: usize = 80;
+const HDR: usize = 96;
 /// Canary bytes after every debug block.
 const TRAILER: usize = 8;
 /// Fill of a fresh, non-zeroed allocation (mimalloc's `MI_DEBUG_UNINIT`).
@@ -1047,6 +1047,7 @@ unsafe fn alloc_block(
         if raw {
             h.state = LIVE_RAW;
         }
+        touch::init_clocks(base);
         track(user, h);
         user
     }

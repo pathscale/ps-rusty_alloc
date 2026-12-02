@@ -48,7 +48,7 @@ The no_std implementation supports the threaded allocator without enabling its o
 | Piece | With `std` | Without `std`, on unix |
 |---|---|---|
 | Thread-locals (heap pointer, backing heap, subprocess tag, re-entrancy guards) | `std::thread_local!` | `KeyLocal` (`src/key_local.rs`): one pthread key per variable |
-| Heap pointer on x86-64 Linux | initial-exec ELF TLS slot (`global_asm!`) | the same slot |
+| Default heap pointer on threaded Unix | pthread key | `NullableKeyLocal`: NULL maps to the empty heap sentinel |
 | Thread id | the thread pointer register | the same register |
 | Thread exit | pthread key destructor abandons the heap | the same destructor |
 | 64-bit option atomics | `AtomicI64` / `AtomicU64` | the same; a target without them does not build |

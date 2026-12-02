@@ -3,9 +3,9 @@
 //!
 //! Every thread gets a lazily-created [`HeapBox`] (one OS page from the prim
 //! layer; never from the allocator itself, so bootstrap can't recurse). The
-//! fast path reaches it through a const-init `thread_local!` `Cell` pointer,
-//! which the R1 spike measured at atomic-load parity (0.3 ns); no dtor is
-//! registered on that key (Cell is !Drop), so accessing it never allocates.
+//! fast path reads a nullable pthread-key pointer on threaded Unix, mapping
+//! NULL to the empty sentinel. Single-thread builds use a Cell. Neither
+//! default-heap slot registers a destructor; the exit hook is separate.
 //!
 //! Thread EXIT runs through the prim TLS destructor (`FlsAlloc` /
 //! `pthread_key_create`, built in M1 for exactly this): drain delayed frees,
@@ -93,10 +93,6 @@ unsafe impl Sync for EmptyHeapBox {}
 /// uses one level down: replace a null-test on the hot path with a sentinel
 /// whose data routes the miss to the slow path for free.
 ///
-/// `export_name` (not mangled) because the x86-64 Linux TLS slot's `.tdata`
-/// initializer below names it in assembly; `.hidden` there keeps it out of
-/// the cdylib's export table.
-///
 /// **In flash on a one-region target.** The sentinel is read and never
 /// written; `heap_box_fast` documents that contract, the fast path only
 /// writes after a non-null pop and every `direct` slot here points at the
@@ -120,7 +116,6 @@ unsafe impl Sync for EmptyHeapBox {}
     ),
     unsafe(link_section = ".rodata.rusty_alloc_empty_heap_box")
 )]
-#[unsafe(export_name = "__ra_empty_heap_box")]
 pub static EMPTY_HEAP_BOX: EmptyHeapBox = EmptyHeapBox(HeapBox {
     delayed: DelayedList::new(),
     next_box: AtomicPtr::new(ptr::null_mut()),
@@ -237,115 +232,9 @@ fn take_heap_owned_by(tid: usize) -> *mut HeapBox {
     ptr::null_mut()
 }
 
-/// Storage for the calling thread's default-heap pointer.
-///
-/// On x86-64 Linux this is a RAW ELF TLS symbol reached with the
-/// **initial-exec** model rather than `thread_local!`'s general-dynamic. That
-/// was the last `__tls_get_addr` call on the malloc fast path; 7.3 M
-/// instructions on perl, a third of everything still separating us from
-/// mimalloc after the M10b free-path bricks. Stable Rust has no
-/// `-Z tls-model`, so the symbol is declared in `global_asm!` and the linker
-/// resolves its offset.
-///
-/// **Why this is sound where a thread-pointer-keyed side table is not.** The
-/// storage IS the thread's own TLS block. Every thread gets a fresh block
-/// initialised from the `.tdata` template (the empty-heap sentinel) when it
-/// is created, so a recycled TCB cannot hand a new thread a dead thread's
-/// heap; the staleness
-/// question that made the keyed-cache design a P0 risk simply does not arise
-/// here. What initial-exec costs instead is a LOAD-TIME constraint: it needs a
-/// slot in the static TLS block, so a `dlopen` long after startup could fail
-/// to load us. That fails loudly at load time rather than corrupting memory,
-/// and it is the same trade upstream mimalloc ships
-/// (`__attribute__((tls_model("initial-exec")))` on `_mi_heap_default`).
-#[cfg(all(target_arch = "x86_64", target_os = "linux", not(miri)))]
-mod heap_tls {
-    use super::HeapBox;
-
-    // An 8-byte thread-local slot. `.tdata` (not `.tbss`): the slot is
-    // INITIALISED to the empty-heap sentinel, so every new thread reads a
-    // valid heap pointer from its very first malloc and the fast path needs
-    // no "not yet created" test at all; the sentinel's empty direct table
-    // routes the first allocation to the generic path, which performs the
-    // real init there (upstream's `_mi_heap_empty` design). The loader
-    // relocates the `.quad` in the TLS template once at load time; every
-    // thread's block is then copied from that template. `.hidden` makes both
-    // symbols non-preemptible, which is what permits the initial-exec
-    // (GOTTPOFF) relocation instead of a general-dynamic call, and keeps the
-    // sentinel out of the cdylib's export table.
-    core::arch::global_asm!(
-        ".section .tdata,\"awT\",@progbits",
-        ".globl __ra_tls_heap",
-        ".hidden __ra_tls_heap",
-        ".hidden __ra_empty_heap_box",
-        ".type __ra_tls_heap,@object",
-        ".p2align 3",
-        "__ra_tls_heap:",
-        ".quad __ra_empty_heap_box",
-        ".size __ra_tls_heap,8",
-        ".text",
-    );
-
-    /// Address of THIS thread's slot: the thread pointer plus the offset the
-    /// dynamic linker wrote into the GOT.
-    #[inline(always)]
-    fn slot() -> *mut *mut HeapBox {
-        let off: usize;
-        // SAFETY: reads the GOT entry the dynamic linker relocated at load
-        // time, before any of our code can run, and never writes. It is
-        // constant for the life of the process, hence `pure` + `readonly`;
-        // that is what lets LLVM hoist and CSE the address computation
-        // instead of treating the block as an optimisation barrier.
-        unsafe {
-            core::arch::asm!(
-                "mov {o}, qword ptr [rip + __ra_tls_heap@GOTTPOFF]",
-                o = out(reg) off,
-                options(nostack, preserves_flags, readonly, pure),
-            );
-        }
-        // `thread_id()` IS the fs base on this target. TLS offsets are
-        // negative there (the block grows down from the thread pointer), so
-        // this adds a two's-complement offset and must wrap.
-        core::ptr::with_exposed_provenance_mut(super::thread_id().wrapping_add(off))
-    }
-
-    /// Read this thread's heap pointer in TWO instructions.
-    ///
-    /// The obvious form; `slot().read()`; costs FOUR: load the offset from
-    /// the GOT, read the thread pointer from `fs:0`, add them, dereference.
-    /// But x86 performs that addition IN THE ADDRESSING MODE: `fs:[reg]` is a
-    /// segment-relative load, so the explicit `fs:0` read and the add both
-    /// disappear. Measured at 4.00 Ir per malloc before this change; a
-    /// quarter of our entire malloc-side deficit spent just locating the heap.
-    #[inline(always)]
-    pub fn get() -> *mut HeapBox {
-        let v: *mut HeapBox;
-        // SAFETY: reads the GOT entry the loader relocated at startup, then
-        // loads 8 aligned bytes of this thread's own TLS block through the fs
-        // segment. Both are reads; nothing is written.
-        unsafe {
-            core::arch::asm!(
-                "mov {t}, qword ptr [rip + __ra_tls_heap@GOTTPOFF]",
-                "mov {o}, qword ptr fs:[{t}]",
-                t = out(reg) _,
-                o = out(reg) v,
-                options(nostack, preserves_flags, readonly),
-            );
-        }
-        v
-    }
-
-    #[inline(always)]
-    pub fn set(hb: *mut HeapBox) {
-        // SAFETY: as `get`; the slot is owned exclusively by this thread.
-        unsafe { slot().write(hb) }
-    }
-}
-
-/// Every other target keeps the `thread_local!`: Windows TLS is an index into
-/// a per-thread array (no `__tls_get_addr` to remove), and miri models the
-/// macro but not a hand-rolled TLS symbol.
-#[cfg(not(all(target_arch = "x86_64", target_os = "linux", not(miri))))]
+/// Default-heap pointer in a pthread key on threaded Unix.
+/// An unset key maps to the empty sentinel; the separate done slot owns
+/// the thread-exit destructor. Single-thread builds use the Cell backend.
 mod heap_tls {
     use super::HeapBox;
     #[cfg(not(all(unix, not(ra_single_threaded))))]
@@ -382,7 +271,12 @@ mod heap_tls {
     pub fn set(hb: *mut HeapBox) {
         #[cfg(all(unix, not(ra_single_threaded)))]
         {
-            HEAP_PTR.set(hb);
+            // Store NULL for the sentinel, including during thread teardown.
+            HEAP_PTR.set(if hb == super::empty_heap_box_ptr() {
+                core::ptr::null_mut()
+            } else {
+                hb
+            });
         }
         #[cfg(not(all(unix, not(ra_single_threaded))))]
         {
@@ -1036,8 +930,8 @@ pub unsafe fn thread_done(hb: *mut HeapBox) {
     // SAFETY: per contract we are the owner and this runs exactly once;
     // sequencing per the model.
     unsafe { thread_done_one(hb) };
-    // Back to the SENTINEL, not null; the slot is never null, so a
-    // post-teardown malloc re-enters the generic path and re-initialises.
+    // Back to the SENTINEL (represented by NULL in the pthread key), so
+    // a post-teardown malloc re-enters the generic path and re-initialises.
     heap_tls::set(empty_heap_box_ptr());
     // First-class heaps this thread created are not stored in `done_slot`
     // (`set_default_heap` does not update it). Leaving them DELAYED meant a

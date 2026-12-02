@@ -424,7 +424,9 @@ pub(super) fn tls_get(slot: &TlsSlotImpl) -> *mut c_void {
 #[inline]
 pub(super) fn tls_set(slot: &TlsSlotImpl, value: *mut c_void) {
     // SAFETY: as tls_get.
-    unsafe { libc::pthread_setspecific(slot.0, value) };
+    if unsafe { libc::pthread_setspecific(slot.0, value) } != 0 {
+        crate::abort_with_cause("rusty_alloc::prim::pthread_setspecific_failed");
+    }
 }
 
 pub(super) fn tls_raw(slot: &TlsSlotImpl) -> usize {

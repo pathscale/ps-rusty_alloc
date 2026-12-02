@@ -131,12 +131,11 @@ impl<T: KeyWord> KeyLocal<T> {
             (k - 1) as libc::pthread_key_t
         };
         // SAFETY: `key` came from a successful `pthread_key_create` and is
-        // never deleted once published. A failure (ENOMEM for a key past the
-        // first block on glibc) leaves the old value, which is never a value
-        // this crate cannot handle: every variable here is a cache or a
-        // guard that falls back to its initial value.
-        unsafe {
-            libc::pthread_setspecific(key, v.encode(self.init));
+        // never deleted once published. A failed write can leave a stale
+        // heap pointer after a default-heap switch or teardown. Fail closed,
+        // rather than continuing with incorrect thread-local state.
+        if unsafe { libc::pthread_setspecific(key, v.encode(self.init)) } != 0 {
+            crate::abort_with_cause("rusty_alloc::key_local::pthread_setspecific_failed");
         }
     }
 
@@ -170,12 +169,10 @@ impl<T: KeyWord> KeyLocal<T> {
 /// Nullable pointer slot for the default heap hot path.
 /// NULL is the initial value; the caller maps it to the empty-heap sentinel.
 /// Key creation and publication remain owned by the general KeyLocal.
-#[cfg(not(all(target_arch = "x86_64", target_os = "linux", not(miri))))]
 pub struct NullableKeyLocal<T> {
     inner: KeyLocal<*mut T>,
 }
 
-#[cfg(not(all(target_arch = "x86_64", target_os = "linux", not(miri))))]
 impl<T> NullableKeyLocal<T> {
     pub(crate) const fn new() -> Self {
         Self {

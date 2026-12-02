@@ -7,7 +7,7 @@
 //! Miri interprets the paths a test happens to take, the fuzzers sample
 //! ~7M inputs, loom exhausts a small interleaving space. All three answer
 //! "no counterexample was FOUND". Kani answers "no counterexample EXISTS"
-//! over a symbolic input range — which is the right instrument for the
+//! over a symbolic input range; which is the right instrument for the
 //! arithmetic that every `unsafe` block in this crate rests on:
 //!
 //!   * `page_of`'s slice index is `< SLICES_PER_SEGMENT` for EVERY pointer
@@ -15,10 +15,10 @@
 //!     call sites and the reason the bounds check was removed (M10b brick
 //!     #4). If it can fail for any offset, that removal is a memory-safety
 //!     bug rather than an optimisation.
-//!   * `slice_offset` fits the `u16` it is stored in — currently guarded by
+//!   * `slice_offset` fits the `u16` it is stored in; currently guarded by
 //!     a const assert; proved here over the whole index range.
 //!   * the bin geometry never returns an out-of-range queue index and
-//!     `good_size` never shrinks a request, for every size — the two
+//!     `good_size` never shrinks a request, for every size; the two
 //!     properties the direct table and every queue index depend on.
 
 use crate::bins;
@@ -41,7 +41,7 @@ fn page_of_slice_index_is_always_in_range() {
 
 /// The `slice_offset` field is a `u16` holding a SLICE distance back to the
 /// span start (M12; bytes until 2026-08-22). Prove the encoding cannot
-/// overflow for any interior slot — the const assert checks only the maximum,
+/// overflow for any interior slot; the const assert checks only the maximum,
 /// this checks every index. Also prove the byte distance the `debug_assert` in
 /// `page_of` reconstructs from it stays in range, since that scaling is where
 /// the old overflow risk lived.
@@ -61,9 +61,9 @@ fn slice_offset_always_fits_u16() {
 /// bit-precisely, and `bin`/`good_size` use `leading_zeros` and variable
 /// shifts, so an unbounded 64-bit domain does not terminate in usable time
 /// (measured: >13 CPU-minutes, killed). The domain below covers every
-/// structural case the function has — small bins, the MI_ALIGN2W region, the
+/// structural case the function has; small bins, the MI_ALIGN2W region, the
 /// four-per-power-of-two region, and BOTH sides of the MEDIUM_OBJ_SIZE_MAX
-/// cutoff — which is what the proof is about. Sizes beyond it differ only in
+/// cutoff; which is what the proof is about. Sizes beyond it differ only in
 /// magnitude, and the property test covers those empirically.
 #[kani::proof]
 #[kani::unwind(4)]

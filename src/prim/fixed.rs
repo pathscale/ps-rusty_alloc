@@ -1,7 +1,7 @@
 //! Fixed-region prim backend: memory is a range someone hands us, once.
 //!
 //! P1 of `docs/plans/small-metal.md`. This is the backend for a target with no
-//! OS at all — a microcontroller, where "memory" is a region the linker
+//! OS at all; a microcontroller, where "memory" is a region the linker
 //! reserved and there is no `mmap`, no `VirtualAlloc`, and nothing to give it
 //! back to. It is the second implementation of the prim seam that P1 asks for;
 //! the first is the four platform arms in [`super`].
@@ -15,7 +15,7 @@
 //! - **The backend cannot allocate.** It *is* the allocator's memory source, so
 //!   its own bookkeeping must be a fixed static: [`MAX_EXTENTS`] free extents in
 //!   two `AtomicUsize` arrays, guarded by a spin lock. That bound is a real
-//!   limit — a fragmentation pattern needing more than [`MAX_EXTENTS`] holes
+//!   limit; a fragmentation pattern needing more than [`MAX_EXTENTS`] holes
 //!   fails the free rather than corrupting anything (see [`free`]).
 //! - **`free` genuinely frees**, unlike the wasm backend: an extent returns to
 //!   the list and coalesces with its neighbours. So
@@ -37,8 +37,8 @@
 //!
 //! - **Segments stride from the region's base, not from address zero.** The
 //!   allocator above recovers a block's segment by masking its address; on a
-//!   hosted target the mask runs from zero, so every segment — and a region
-//!   holding them — must be `SEGMENT_SIZE`-aligned. Here `segment_of` masks
+//!   hosted target the mask runs from zero, so every segment; and a region
+//!   holding them; must be `SEGMENT_SIZE`-aligned. Here `segment_of` masks
 //!   the offset from [`stride_base`] instead (`crate::REGION_STRIDES`), so
 //!   [`alloc`] measures every alignment from that base, a region needs only
 //!   [`REGION_ALIGN`] (16 bytes), and the linker leaves no segment-sized gap
@@ -63,7 +63,7 @@ use super::{Alloc, MemConfig, TlsDtor, align_up};
 /// whole fixed-region recipe is reachable from ONE path.
 ///
 /// It has always been public as [`crate::prim::PrimError`], but only from the
-/// parent module — so a seam re-exporting this API in one `pub use` could name
+/// parent module; so a seam re-exporting this API in one `pub use` could name
 /// `Region`, `good_region_size`, `init_region` and the `FERR_*` values but not
 /// the type they fail with. The Kairos RTOS allocator seam hit exactly that
 /// and carried a "arrives with the next release" comment for it
@@ -92,14 +92,14 @@ pub const FERR_REGISTERED: PrimError = 0xF140;
 /// region yields fewer segments than the same length would from a
 /// [`REGION_ALIGN`]-aligned one.
 ///
-/// This is the shape a caller who sized the region *exactly* — with
-/// [`good_region_size`], `k * SEGMENT_SIZE`, the README — hits when the
+/// This is the shape a caller who sized the region *exactly*; with
+/// [`good_region_size`], `k * SEGMENT_SIZE`, the README; hits when the
 /// container holding it has alignment 1, which is what a plain
 /// `static [u8; N]` has. The Janus firmware did exactly that: a
 /// `good_region_size(220 * 1024)` region at the base the linker chose,
 /// `0x3fc8a1e4`, lost 24,092 bytes to the first segment boundary and served
 /// two segments where the number said three, and the first allocation past
-/// 128 KiB panicked in `handle_alloc_error` — 484 bytes short of the round
+/// 128 KiB panicked in `handle_alloc_error`; 484 bytes short of the round
 /// number that had happened to work
 /// (`docs/plans/finished/region-alignment-bug.md`). `init_region` had the
 /// exact answer in hand and threw it away; now it refuses instead.
@@ -113,7 +113,7 @@ pub const FERR_REGISTERED: PrimError = 0xF140;
 pub const FERR_MISALIGNED: PrimError = 0xF141;
 
 /// The smallest region this backend will accept, for a [`REGION_ALIGN`]-aligned
-/// base: one segment. The heap descriptor is not in it — on this backend the
+/// base: one segment. The heap descriptor is not in it; on this backend the
 /// first heap's descriptor lives in a static of its own ([`take_first_heap_box`]),
 /// so a region is whole segments and nothing else. (Until 2.0.3 this was
 /// `SEGMENT_SIZE + FIXED_PAGE`, the page being the descriptor; the rewrite is
@@ -145,17 +145,17 @@ pub const FIXED_PAGE: usize = 4096;
 /// Segments are carved at `SEGMENT_SIZE` strides from the region's first
 /// `REGION_ALIGN`-aligned address, and `segment_of` resolves against that
 /// address rather than masking from zero (`crate::REGION_STRIDES`). So the
-/// base decides the alignment of every block — a page area is a whole number
+/// base decides the alignment of every block; a page area is a whole number
 /// of slices past a segment, a block a whole number of block sizes past a
-/// page area — and 16 is exactly the natural alignment the allocator promises
+/// page area; and 16 is exactly the natural alignment the allocator promises
 /// (`MAX_ALIGN_SIZE`); coarser requests are placed by address, as they are
 /// everywhere. Until 2.0.4 this was `SEGMENT_SIZE`, and a linker paid up to
 /// `SEGMENT_SIZE - 1` bytes of gap in front of the region to honour it
 /// (`docs/plans/finished/region-alignment-dissolve.md`).
 ///
 /// `SEGMENT_SIZE` again under `--cfg ra_aligned_region`, which restores the
-/// hosted mask on the free path — three instructions fewer per segment
-/// resolution on the ESP32-S3 — at the price of the alignment, and of the
+/// hosted mask on the free path; three instructions fewer per segment
+/// resolution on the ESP32-S3; at the price of the alignment, and of the
 /// gap. Every sizing rule here, [`Region`]'s alignment and the backend's
 /// placement follow this constant, so the two arms cannot disagree.
 pub const REGION_ALIGN: usize = if cfg!(ra_aligned_region) {
@@ -174,8 +174,8 @@ const _: () = assert!(
 /// Free extents tracked at once.
 ///
 /// The bound exists because this backend cannot allocate its own bookkeeping.
-/// 32 is far more than a chip needs — the layers above make a handful of large
-/// reservations, not many small ones — and exceeding it is reported, never
+/// 32 is far more than a chip needs; the layers above make a handful of large
+/// reservations, not many small ones; and exceeding it is reported, never
 /// papered over.
 /// Free-extent slots. `--cfg ra_max_extents="8"` (or `"16"`, `"64"`) resizes
 /// the two tables; the default is 32.
@@ -218,7 +218,7 @@ static EXT_COUNT: AtomicUsize = AtomicUsize::new(0);
 /// `Sync` the seam requires, not for throughput.
 static LOCK: AtomicBool = AtomicBool::new(false);
 
-/// Guards one named lock. Not reentrant — hold at most one at a time, and
+/// Guards one named lock. Not reentrant; hold at most one at a time, and
 /// never call out to something that takes the same one.
 struct Guard(&'static AtomicBool);
 
@@ -290,7 +290,7 @@ impl Drop for Guard {
 /// `k * 64 KiB + 4 KiB`, or the tail is dead to large allocations"*), which
 /// meant a firmware author picking a round number learned it by reading prose
 /// or not at all. A 220 KiB region at the small profile yields three segments
-/// and strands 24,576 bytes — 11 % of the budget, silently.
+/// and strands 24,576 bytes; 11 % of the budget, silently.
 ///
 /// Segments are carved at `SEGMENT_SIZE` strides from the first
 /// [`REGION_ALIGN`]-aligned address (16 bytes; until 2.0.4 it was the first
@@ -302,13 +302,13 @@ impl Drop for Guard {
 /// descriptor: on this backend the first heap's descriptor is a static
 /// ([`take_first_heap_box`]), not a page of the region. (Until 2.0.3 one page
 /// was reserved at the top for it, which is why the shipped sizing rule was
-/// `k * SEGMENT_SIZE + FIXED_PAGE` — and why an aligned container of that size
+/// `k * SEGMENT_SIZE + FIXED_PAGE`; and why an aligned container of that size
 /// paid `SEGMENT_SIZE - FIXED_PAGE` of padding: §7 of
 /// `docs/plans/finished/region-alignment-bug.md`.)
 ///
 /// **This is not the same question as [`region_stats`]'s `free`.** That reports
 /// bytes nobody has taken, and the stranded tail is genuinely available to
-/// page-sized allocations — so it is free, and it is also useless for segments.
+/// page-sized allocations; so it is free, and it is also useless for segments.
 /// Reporting one number as if it answered both is how a clean number ends up
 /// measuring nothing; they are separate on purpose.
 ///
@@ -344,11 +344,11 @@ pub const fn usable_bytes(base: usize, len: usize) -> usize {
 /// carved into whole segments, so any size that is not a multiple of
 /// `SEGMENT_SIZE` leaves the remainder dead to them. The Janus firmware that
 /// reported it handed over 220 KiB and got 196,608 usable with 24,576
-/// stranded — 11 % of its budget, and three times what the allocator's whole
+/// stranded; 11 % of its budget, and three times what the allocator's whole
 /// code costs on that chip after 2.0.2
 /// (`docs/plans/finished/firmware-what-is-left.md` §1).
 ///
-/// `const fn`, so the answer is settled where the region is declared — in
+/// `const fn`, so the answer is settled where the region is declared; in
 /// [`Region`], which is [`REGION_ALIGN`]-aligned by construction and, because
 /// its size is whole segments, carries no padding:
 ///
@@ -366,7 +366,7 @@ pub const fn usable_bytes(base: usize, len: usize) -> usize {
 /// serve two thirds of the heap. An aligned
 /// container of your own with the OLD shape (`k * SEGMENT_SIZE + FIXED_PAGE`,
 /// the 2.0.3 rule) is worse: a type's size is rounded up to its alignment, so
-/// `#[repr(align(65536))]` around 200,704 bytes occupies 262,144 — and the
+/// `#[repr(align(65536))]` around 200,704 bytes occupies 262,144; and the
 /// Janus firmware that took that advice lost 60,952 bytes of stack to it.
 /// Both halves of that history are in
 /// `docs/plans/finished/region-alignment-bug.md`.
@@ -383,7 +383,7 @@ pub const fn good_region_size(budget: usize) -> usize {
 }
 
 /// The smallest region that serves at least `usable` bytes of segments, for a
-/// [`REGION_ALIGN`]-aligned base — [`good_region_size`] read from the other
+/// [`REGION_ALIGN`]-aligned base; [`good_region_size`] read from the other
 /// end: a firmware that knows what it needs rather than what it can spare.
 ///
 /// ```ignore
@@ -407,7 +407,7 @@ pub const fn region_for(usable: usize) -> usize {
     }
 }
 
-/// What one allocation of a given size costs, and which path serves it —
+/// What one allocation of a given size costs, and which path serves it;
 /// the compile-time answer to "why did that size behave differently?".
 ///
 /// Every field is derived from the active geometry, so it moves with
@@ -522,15 +522,15 @@ pub const fn dedicated_segments(size: usize) -> usize {
 }
 
 /// The smallest region that can hold `count` simultaneously-live allocations
-/// of `size` bytes each — the question a firmware actually has, answered
+/// of `size` bytes each; the question a firmware actually has, answered
 /// including the costs that are easy to forget.
 ///
 /// Two of those bit the reporting firmware. **`count` large allocations do not
 /// cost `count * size`**: once each is over [`LARGEST_SHARED_ALLOC`] it takes
 /// [`dedicated_segments`] of its own, so three 64 KiB blocks cost six segments
 /// at the default geometry, not three. And **the small allocations every
-/// program makes need somewhere to live** — a `Vec`'s spine, a formatting
-/// buffer — which is a whole extra segment when the large blocks took
+/// program makes need somewhere to live**; a `Vec`'s spine, a formatting
+/// buffer; which is a whole extra segment when the large blocks took
 /// dedicated ones, and one more slice when they are sharing.
 ///
 /// ```ignore
@@ -549,7 +549,7 @@ pub const fn region_for_allocs(size: usize, count: usize) -> usize {
     let segments = if dedicated == 0 {
         // Shares: every block is a span of slices, and the small allocations
         // take one more slice from the same segments rather than a segment of
-        // their own. `+ 1` slice, not `+ 1` segment — getting that wrong is
+        // their own. `+ 1` slice, not `+ 1` segment; getting that wrong is
         // what made a 3-block region read 512 KiB when 256 KiB serves it.
         let slices_each = if size == 0 {
             1
@@ -593,18 +593,18 @@ pub const fn region_for_allocs(size: usize, count: usize) -> usize {
 /// to hold anything after alignment.
 ///
 /// # Errors
-/// - [`FERR_TOO_SMALL`] — below one [`FIXED_PAGE`].
-/// - [`FERR_GEOMETRY`] — cannot hold one `SEGMENT_SIZE` segment at this
+/// - [`FERR_TOO_SMALL`]; below one [`FIXED_PAGE`].
+/// - [`FERR_GEOMETRY`]; cannot hold one `SEGMENT_SIZE` segment at this
 ///   geometry, so the allocator above could never serve an allocation. This is
 ///   the one that used to be accepted silently: `init_region` returned `Ok`,
 ///   the build was clean, and the first `Vec` on the board returned null with a
 ///   backtrace pointing at whatever happened to allocate first. Reported by the
 ///   first outside firmware to adopt 2.0.0 (`docs/plans/embedded-adoption.md`).
-/// - [`FERR_MISALIGNED`] — the base costs a whole segment against what this
+/// - [`FERR_MISALIGNED`]; the base costs a whole segment against what this
 ///   length would yield from an aligned base, so the caller's model of the
 ///   size is wrong for this address. Use [`Region`], or size from
 ///   [`usable_bytes`] on the real base.
-/// - [`FERR_REGISTERED`] — a region is already registered.
+/// - [`FERR_REGISTERED`]; a region is already registered.
 pub fn init_region(region: &'static mut [u8]) -> Result<(), PrimError> {
     let len = region.len();
     if len < FIXED_PAGE {
@@ -623,10 +623,10 @@ pub fn init_region(region: &'static mut [u8]) -> Result<(), PrimError> {
     // The base can cost a whole segment, and this is the one place that holds
     // both numbers: `usable_bytes` on the real base is exact, and on base 0 it
     // is what this length promises from an aligned container. When they
-    // differ, the caller believed a size that this address cannot deliver —
+    // differ, the caller believed a size that this address cannot deliver;
     // `good_region_size(220 * 1024)` at `0x3fc8a1e4` serves two segments, not
     // three, 12 bytes off the 16-byte grid (24,092 off the segment grid, when
-    // that was the grid) — and serving the smaller heap silently is how the
+    // that was the grid); and serving the smaller heap silently is how the
     // Janus firmware
     // reached `handle_alloc_error` 484 bytes short. A round length that
     // strands as much at an aligned base as it loses here passes: the numbers
@@ -674,7 +674,7 @@ fn install_region(base: usize, len: usize) {
 ///
 /// `create_heap` used to take one `FIXED_PAGE` from the region for every
 /// `HeapBox`, which made a firmware's region `k * SEGMENT_SIZE + FIXED_PAGE`
-/// — and an aligned container of that size is rounded up to the alignment,
+///; and an aligned container of that size is rounded up to the alignment,
 /// so it paid `SEGMENT_SIZE - FIXED_PAGE` of padding for the privilege
 /// (`docs/plans/finished/region-alignment-bug.md` §7). One heap lives for the
 /// life of a firmware; its descriptor is this static, the region is whole
@@ -682,7 +682,7 @@ fn install_region(base: usize, len: usize) {
 /// firmware create one, takes a page from the region as before and costs the
 /// segment that page breaks.
 ///
-/// Bare metal only — a hosted target has an OS to allocate from, and pays
+/// Bare metal only; a hosted target has an OS to allocate from, and pays
 /// nothing for this.
 #[cfg(all(not(miri), not(windows), not(unix), not(target_arch = "wasm32")))]
 struct FirstHeapBox(core::cell::UnsafeCell<core::mem::MaybeUninit<crate::init::HeapBox>>);
@@ -751,7 +751,7 @@ pub fn is_first_heap_box(hb: *const crate::init::HeapBox) -> bool {
 /// `static [u8; N]` has alignment 1, and every sizing rule in this module
 /// assumes a [`REGION_ALIGN`]-aligned base, so a region sized by
 /// [`good_region_size`] but placed by the linker at an arbitrary address
-/// yields one segment fewer than its name says fifteen times in sixteen —
+/// yields one segment fewer than its name says fifteen times in sixteen;
 /// the Janus firmware found that out at `handle_alloc_error`. And the
 /// caller's own
 /// `#[repr(align(65536))]` container around an exact size is rounded up to
@@ -772,13 +772,13 @@ pub fn is_first_heap_box(hb: *const crate::init::HeapBox) -> bool {
 /// `docs/plans/finished/region-alignment-dissolve.md`), so the linker owes
 /// this static no gap. Until 2.0.4 the type was `SEGMENT_SIZE`-aligned, and
 /// on the ESP32-S3 firmware that measured it the linker left 24,148 bytes in
-/// front of it — charged to no section, so `size -A` could not see it and a
+/// front of it; charged to no section, so `size -A` could not see it and a
 /// `.bss` delta overstated the saving by exactly that. Now
 /// `.data + .bss + .stack` reconciles, and the section a region lives in is
 /// the section it costs. Judging a region change by that sum, or by `.stack`,
 /// is still the honest method on a fixed RAM map; it just has nothing left
-/// to find. Under `--cfg ra_aligned_region` — the mask, for a firmware that
-/// would rather have three instructions per free than the RAM — the type is
+/// to find. Under `--cfg ra_aligned_region`; the mask, for a firmware that
+/// would rather have three instructions per free than the RAM; the type is
 /// a segment-aligned again, and the gap is back with it.
 #[repr(C)]
 #[cfg_attr(not(ra_aligned_region), repr(align(16)))]
@@ -789,7 +789,7 @@ pub struct Region<const N: usize> {
 }
 
 /// Whether any [`Region`] has been given. ONE flag for every instance rather
-/// than a field in each: a field — even one byte — beside the array pads the
+/// than a field in each: a field; even one byte; beside the array pads the
 /// type to its alignment, which is the padding this type exists to avoid
 /// (measured when the type was segment-aligned: `Region<196_608>` with a
 /// flag inside was 262,144 bytes; at 16 it would still be 16 bytes of
@@ -853,7 +853,7 @@ impl<const N: usize> Region<N> {
     /// [`FERR_REGISTERED`] on a second call, on any `Region`, or when a
     /// region was registered through [`init_region`] directly;
     /// [`init_region`]'s other codes as documented there
-    /// ([`FERR_MISALIGNED`] cannot occur — that is what this type is for).
+    /// ([`FERR_MISALIGNED`] cannot occur; that is what this type is for).
     pub fn give(&'static self) -> Result<usize, PrimError> {
         if REGION_GIVEN.swap(true, Ordering::AcqRel) {
             return Err(FERR_REGISTERED);
@@ -924,7 +924,7 @@ fn stride_origin() -> usize {
 }
 
 /// The origin segments stride from: the registered region's base, or 0 while
-/// none is registered — when no pointer can be ours and the answer is the
+/// none is registered; when no pointer can be ours and the answer is the
 /// hosted mask's. Crate-internal: `segment_of` and the free-list plausibility
 /// check are its callers (`crate::REGION_STRIDES`).
 #[inline]
@@ -935,7 +935,7 @@ pub(crate) fn stride_base() -> usize {
 /// The region's occupancy: `(used, free, total)` bytes.
 ///
 /// A fixed-region allocator that cannot report how much of its region is out
-/// is unmeasurable on exactly the deployment it exists for — `esp_alloc::HEAP`
+/// is unmeasurable on exactly the deployment it exists for; `esp_alloc::HEAP`
 /// answers `used()`/`free()` and P4 of `docs/plans/small-metal.md` compares
 /// against it. `used` is derived (`total - free`) rather than counted, so it
 /// cannot drift from the free list.
@@ -958,13 +958,13 @@ pub fn region_stats() -> (usize, usize, usize) {
 /// [`region_stats`] answers "how many bytes are unclaimed" and that number
 /// **hides the constraint that actually fails an allocation**. The reporting
 /// firmware saw 192 KiB free and a failing 64 KiB request; this function would
-/// have answered `(1, 61_440)` and named the reason — one segment left, and
+/// have answered `(1, 61_440)` and named the reason; one segment left, and
 /// nothing bigger than a shared span can be placed in it.
 ///
 /// The second value is the largest DEDICATED allocation placeable in a fresh
 /// run of segments. A request at or below [`LARGEST_SHARED_ALLOC`] may still
 /// succeed above this figure by sharing a segment that is already carved,
-/// which this backend cannot see — so treat it as the floor of what will
+/// which this backend cannot see; so treat it as the floor of what will
 /// work, not the ceiling.
 ///
 /// A snapshot, as [`region_stats`] is.
@@ -1024,8 +1024,8 @@ fn insert_at(idx: usize, base: usize, len: usize) {
 /// A slice must be at least a page.
 ///
 /// `bins::good_size` answers the large range with `os::page_align_up`, but the
-/// large path allocates EXACT SLICES. `usable_size >= good_size` — an
-/// ABI-visible promise, and a proptest — therefore holds only while a slice is
+/// large path allocates EXACT SLICES. `usable_size >= good_size`; an
+/// ABI-visible promise, and a proptest; therefore holds only while a slice is
 /// no smaller than a page. Every other backend gets this for free (a 64 KiB
 /// slice over a 4 KiB page); this is the only one where the two can be tuned
 /// into conflict, so this is where it is written down. Found by dropping the
@@ -1063,7 +1063,7 @@ fn place(
         return None;
     }
     ra_debug_assert!(base >= origin, "an extent lies inside the region");
-    // Alignment is measured from `origin` — the region's base — not from
+    // Alignment is measured from `origin`; the region's base; not from
     // address zero: segments stride from it and `segment_of` resolves against
     // it (`crate::REGION_STRIDES`). `origin` is REGION_ALIGN-aligned, so a
     // request aligned no coarser than that is aligned in absolute terms too.
@@ -1085,7 +1085,7 @@ fn place(
 /// **Coarsely-aligned requests take the bottom; merely page-aligned ones take
 /// the top.** That split is the whole point on a chip-sized region. A
 /// `SEGMENT_SIZE` reservation can only start on a `SEGMENT_SIZE` stride from
-/// the region's base, so every byte handed out below one pushes it to the next — a single 4 KiB heap
+/// the region's base, so every byte handed out below one pushes it to the next; a single 4 KiB heap
 /// block placed at the bottom of the region costs an entire segment of reach.
 /// Measured on a XIAO ESP32-S3 (docs/plans/small-metal.md §2.9): bottom-only
 /// placement needed a 192 KiB region for a workload whose segments and metadata
@@ -1099,8 +1099,8 @@ fn place(
 ///
 /// # Errors
 /// [`FERR`] when no region is registered, when no extent can hold
-/// `size` at `try_alignment` — which is what a `SEGMENT_SIZE` request on a
-/// chip-sized region does — or when splitting would need more than
+/// `size` at `try_alignment`; which is what a `SEGMENT_SIZE` request on a
+/// chip-sized region does; or when splitting would need more than
 /// [`MAX_EXTENTS`] entries.
 pub(super) unsafe fn alloc(
     size: usize,
@@ -1248,7 +1248,7 @@ pub(super) unsafe fn reset(_ptr: *mut u8, _size: usize) -> Result<(), PrimError>
     Ok(())
 }
 
-/// No MMU. Fail loudly rather than pretend — same reasoning as the wasm arm.
+/// No MMU. Fail loudly rather than pretend; same reasoning as the wasm arm.
 pub(super) unsafe fn protect(_ptr: *mut u8, _size: usize, _on: bool) -> Result<(), PrimError> {
     Err(FERR)
 }
@@ -1277,7 +1277,7 @@ pub(super) fn thread_id() -> usize {
 ///
 /// **Two 32-bit words, not one `AtomicU64`.** The seam's return type is `u64`,
 /// but this backend's whole reason to exist is a target without 64-bit
-/// atomics — an `AtomicU64` here would be the one §2.2 site the port itself
+/// atomics; an `AtomicU64` here would be the one §2.2 site the port itself
 /// introduced. Widening two `AtomicU32`s under their own lock keeps the full
 /// range without one, and a 32-bit counter alone would wrap and invert purge
 /// ordering, which is exactly the property this function exists to provide.
@@ -1304,7 +1304,7 @@ pub(super) fn clock_now() -> u64 {
 }
 
 /// TLS for a single-threaded world: a fixed static table. Destructors are
-/// accepted and never run — there is no thread exit.
+/// accepted and never run; there is no thread exit.
 const MAX_TLS: usize = 8;
 static TLS_VALUES: [AtomicUsize; MAX_TLS] = [const { AtomicUsize::new(0) }; MAX_TLS];
 static NEXT_SLOT: AtomicUsize = AtomicUsize::new(0);
@@ -1341,7 +1341,7 @@ mod tests {
     use super::*;
     use crate::types::SEGMENT_SIZE;
 
-    /// Unlike the wasm backend, `free` here really frees — so the arena's
+    /// Unlike the wasm backend, `free` here really frees; so the arena's
     /// adopt-on-free path folds away, exactly as on every platform whose free
     /// works. A `const` assertion because it is a compile-time fact.
     const _: () = assert!(super::super::FREE_RETURNS_MEMORY);
@@ -1367,16 +1367,16 @@ mod tests {
     /// P1's kill test: a 512 KiB static region, served and recycled.
     ///
     /// One `#[test]` rather than several, because the free list is process-wide
-    /// state that `init_region` deliberately refuses to re-initialise — so the
+    /// state that `init_region` deliberately refuses to re-initialise; so the
     /// ordering has to be explicit rather than left to the harness.
     /// P1's kill test asks for a 512 KiB region; this is it, plus ONE page.
     /// `static mut` rather than a leak so the test needs no allocator of its
-    /// own — the one under test is the allocator.
+    /// own; the one under test is the allocator.
     ///
     /// The odd page and the 64 KiB alignment are what make §2.9's half two
     /// able to fail. A region that is an exact multiple of `SEGMENT_SIZE`
-    /// cannot tell the two placement policies apart — a page off either end
-    /// costs a segment — so at 512 KiB flat the assertion would pass under the
+    /// cannot tell the two placement policies apart; a page off either end
+    /// costs a segment; so at 512 KiB flat the assertion would pass under the
     /// bug it exists to catch. `K * SEGMENT_SIZE + FIXED_PAGE` on an aligned
     /// base is the shape the board actually has, and the shape that
     /// discriminates.
@@ -1459,7 +1459,7 @@ mod tests {
         assert!(second.is_err(), "no second region");
 
         // Serve three page-aligned blocks.
-        // SAFETY: the prim contract — sizes are page multiples, alignment a
+        // SAFETY: the prim contract; sizes are page multiples, alignment a
         // power of two.
         let (a, b, c) = unsafe {
             (
@@ -1525,7 +1525,7 @@ mod tests {
         // P1 wrote this as a one-sided refusal, because at the shipped geometry
         // a segment cannot come out of a chip-sized region. P2 made the
         // geometry a parameter, so the property is now two-sided and says
-        // something either way — which is the point of having kept it.
+        // something either way; which is the point of having kept it.
         assert_eq!(free_total(), N, "the whole region is free before this");
         // SAFETY: prim contract; SEGMENT_SIZE is a power of two.
         let seg = unsafe { alloc(SEGMENT_SIZE, SEGMENT_SIZE, true, false) };
@@ -1597,13 +1597,13 @@ mod tests {
                 assert_eq!(
                     a.ptr.expose_provenance() % SEGMENT_SIZE,
                     0,
-                    "a segment must be SEGMENT_SIZE-aligned — `segment_of` masks on it"
+                    "a segment must be SEGMENT_SIZE-aligned; `segment_of` masks on it"
                 );
             } else {
                 assert_eq!(
                     (a.ptr.expose_provenance() - base) % SEGMENT_SIZE,
                     0,
-                    "a segment sits on a SEGMENT_SIZE stride from the base — `segment_of` masks the offset"
+                    "a segment sits on a SEGMENT_SIZE stride from the base; `segment_of` masks the offset"
                 );
                 assert_eq!(
                     a.ptr.expose_provenance(),
@@ -1634,9 +1634,9 @@ mod tests {
         // HALF ONE, the mechanism: a merely page-aligned request goes to the
         // TOP, leaving the low end of the region contiguous. Under the old
         // bottom-only first-fit this offset was 0 and the surviving extent
-        // started at FIXED_PAGE — which is exactly how a 4 KiB heap block used
+        // started at FIXED_PAGE; which is exactly how a 4 KiB heap block used
         // to cost a whole segment of reach.
-        // SAFETY: prim contract — a page multiple at a power-of-two alignment.
+        // SAFETY: prim contract; a page multiple at a power-of-two alignment.
         let top = unsafe { alloc(FIXED_PAGE, FIXED_PAGE, true, false).expect("top") };
         assert_eq!(
             top.ptr.expose_provenance() - REGION_BASE.load(Ordering::Relaxed),
@@ -1759,11 +1759,11 @@ mod tests {
     }
 
     /// Serve `SEGMENT_SIZE`-aligned segments until the region refuses, then
-    /// hand them all back. Returns how many it managed — the region's segment
+    /// hand them all back. Returns how many it managed; the region's segment
     /// *reach*, which is the quantity §2.9's placement rule protects.
     fn greedy_segments() -> usize {
         let mut held = Vec::new();
-        // SAFETY: prim contract — SEGMENT_SIZE is a power of two, and every
+        // SAFETY: prim contract; SEGMENT_SIZE is a power of two, and every
         // pointer collected here is freed below before the function returns.
         while let Ok(a) = unsafe { alloc(SEGMENT_SIZE, SEGMENT_SIZE, true, false) } {
             held.push(a.ptr);
@@ -1829,7 +1829,7 @@ mod tests {
         assert_eq!(good_region_size(MIN_REGION), MIN_REGION);
 
         // Every budget: the answer fits, strands nothing, and is the LARGEST
-        // such size — one more segment would not fit.
+        // such size; one more segment would not fit.
         let mut b = MIN_REGION;
         while b < 40 * SEG {
             let g = good_region_size(b);
@@ -1851,7 +1851,7 @@ mod tests {
         assert_eq!(
             region_for(0),
             MIN_REGION,
-            "and so does zero — a region must serve something"
+            "and so does zero; a region must serve something"
         );
         assert_eq!(region_for(SEG + 1), 2 * SEG, "a byte over rounds up");
         let mut u = 1;
@@ -1943,7 +1943,7 @@ mod tests {
         use crate::types::SEGMENT_SIZE as SEG;
         // The report's base, at the small profile. 0x1e4 is 4-aligned, not
         // 16-aligned: the base is 12 bytes off the grid. When segments had to
-        // be segment-aligned that cost 24,092 bytes; now it costs 12 — and
+        // be segment-aligned that cost 24,092 bytes; now it costs 12; and
         // against an EXACT length, 12 bytes is still a segment.
         let base = 0x3fc8_a1e4usize;
         let n = good_region_size(220 * 1024);

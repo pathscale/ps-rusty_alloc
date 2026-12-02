@@ -1,4 +1,4 @@
-//! M2 core allocator tests (G1-shaped, direct API — no global_allocator here;
+//! M2 core allocator tests (G1-shaped, direct API; no global_allocator here;
 //! that gate lives in rusty_alloc_bench/tests/selfhost.rs).
 
 use rusty_alloc::alloc::{
@@ -80,7 +80,7 @@ fn calloc_overflow_returns_null() {
 )]
 fn block_reuse_same_size_class() {
     // Freeing then reallocating the same class must recycle memory (sharded
-    // free lists working) — observed via the address coming back.
+    // free lists working); observed via the address coming back.
     // Pin the page with a live block: since M8, a page whose last block is
     // freed is RETIRED (its span returns to the segment), so an unpinned page
     // legitimately never hands the same address back.
@@ -105,7 +105,7 @@ fn block_reuse_same_size_class() {
     }
     // SAFETY: live block.
     unsafe { free(pin) };
-    assert!(seen, "freed block never recycled — free lists broken");
+    assert!(seen, "freed block never recycled; free lists broken");
 }
 
 #[test]
@@ -122,7 +122,7 @@ fn aligned_allocations() {
         (1024, 1 << 20),
     ] {
         // The allocator's alignment ceiling is SEGMENT_SIZE/2 (alloc.rs:451,
-        // heap.rs:986) — it cannot promise an alignment a segment cannot hold.
+        // heap.rs:986); it cannot promise an alignment a segment cannot hold.
         // At the default 32 MiB geometry that is 16 MiB and every case below
         // is far under it; under the small profile (P2, small-metal.md) it is
         // 32 KiB, so the larger cases are refused BY DESIGN and are skipped
@@ -153,7 +153,7 @@ fn aligned_allocations() {
 
 #[test]
 fn churn_sweep_randomized() {
-    // Bounded random churn across the full size spectrum with content checks —
+    // Bounded random churn across the full size spectrum with content checks;
     // an in-process mini-G1.
     let mut state = 0x1234_5678_9ABC_DEF0u64;
     let mut rng = move || {
@@ -163,7 +163,7 @@ fn churn_sweep_randomized() {
         state
     };
     let mut live: Vec<(*mut u8, usize, u8)> = Vec::new();
-    // miri interprets every instruction — same shape, 100× smaller run.
+    // miri interprets every instruction; same shape, 100× smaller run.
     let iters: u64 = if cfg!(miri) { 2_000 } else { 200_000 };
     for i in 0..iters {
         if !live.is_empty() && (live.len() > 2000 || rng() % 100 < 47) {
@@ -204,13 +204,13 @@ fn churn_sweep_randomized() {
             free(p);
         }
     }
-    // Counters are process-global and tests run in parallel — a strict
+    // Counters are process-global and tests run in parallel; a strict
     // allocs==frees leak check needs a single-test process (the replay gate
     // does it); here just assert the counters observed our work.
     //
     // DEBUG ONLY, and this gate is the fix for a real defect: `stats.allocs`
     // is itself `#[cfg(debug_assertions)]` (see `Heap::stat_alloc`), so in a
-    // release build it is never incremented and stays 0 — making this
+    // release build it is never incremented and stays 0; making this
     // assertion fail 100% of the time, not flakily. It went unnoticed because
     // CI runs `cargo test --workspace --all-features` in DEBUG and never in
     // release, so `cargo test --release` has been red on this crate the whole
@@ -294,7 +294,7 @@ fn rezalloc_grows_zero() {
 #[test]
 fn align_storm() {
     use rusty_alloc::alloc::{free, malloc_aligned_at, usable_size};
-    // Randomized aligned churn with canaries — the M5 fuzz-shaped gate.
+    // Randomized aligned churn with canaries; the M5 fuzz-shaped gate.
     let mut state = 0xA11C_C0FF_EE55_EED5u64;
     let mut rng = move || {
         state ^= state << 13;
@@ -346,12 +346,12 @@ fn align_storm() {
     }
 }
 
-/// A huge block's usable size is what was asked for, rounded up to a slice —
+/// A huge block's usable size is what was asked for, rounded up to a slice;
 /// not the chunk-rounded reservation it lives in.
 ///
 /// This is the deterministic half of `docs/plans/youslowbro.md` §3: `realloc`
 /// copies `usable_size` bytes when it moves a block, and a 33 MB block used
-/// to report the whole 64 MiB chunk pair as usable — so growing it copied
+/// to report the whole 64 MiB chunk pair as usable; so growing it copied
 /// (and first-touched, on both sides) twice what the caller had written, and
 /// a consumer measured the step at 1.41x mimalloc. The reservation itself is
 /// unchanged; only what is REPORTED, and therefore what is copied and what
@@ -391,7 +391,7 @@ fn huge_usable_size_is_the_request_not_the_reservation() {
 
 #[test]
 fn realloc_storm() {
-    // Seeded randomized realloc churn with content verification — the M3
+    // Seeded randomized realloc churn with content verification; the M3
     // fuzz-shaped gate (cargo-fuzz targets extend this in CI later).
     let mut state = 0xC0FF_EE00_D15E_A5E5u64;
     let mut rng = move || {

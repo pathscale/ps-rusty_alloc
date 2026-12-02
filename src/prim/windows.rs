@@ -239,12 +239,12 @@ pub(super) fn numa_node_count() -> usize {
 ///
 /// The ANSI form, as upstream's prim uses: option values are integers and
 /// booleans, so there is nothing to lose to the code page. The API converts
-/// the name to UTF-16 on the process heap — never through this allocator.
+/// the name to UTF-16 on the process heap; never through this allocator.
 pub(super) fn getenv(name: &[u8], out: &mut [u8]) -> Option<usize> {
     let cap = u32::try_from(out.len()).ok()?;
     // SAFETY: `name` is NUL-terminated (checked by `prim::getenv`); `out` is
     // a live buffer of exactly `cap` bytes, and the call writes at most `cap`
-    // bytes into it — when the value does not fit it writes nothing and
+    // bytes into it; when the value does not fit it writes nothing and
     // returns the size it would need.
     let n = unsafe { GetEnvironmentVariableA(name.as_ptr(), out.as_mut_ptr(), cap) };
     // 0 is "unset" or "empty", which the API cannot distinguish without a
@@ -285,7 +285,7 @@ pub(super) fn clock_now() -> u64 {
     // `1e9 / freq` when exact, else 0. QueryPerformanceFrequency is documented
     // as fixed for the life of the process, so this is computed once. Every
     // TSC-backed Windows since 8 reports 10 MHz, for which the quotient is
-    // exactly 100 — so the common case never divides at all.
+    // exactly 100; so the common case never divides at all.
     static SCALE: AtomicU64 = AtomicU64::new(0);
 
     // Acquire pairs with the Release store of FREQ below, so a thread that
@@ -298,8 +298,8 @@ pub(super) fn clock_now() -> u64 {
         freq = f.max(1) as u64;
         // ONE division, not two: `is_multiple_of` is itself a modulo, so
         // the obvious spelling divides twice to answer a single question.
-        // `q * freq` cannot overflow — `q` is `1e9 / freq`, so the product is
-        // at most 1e9 — and a `freq` above 1e9 gives `q == 0`, which fails the
+        // `q * freq` cannot overflow; `q` is `1e9 / freq`, so the product is
+        // at most 1e9; and a `freq` above 1e9 gives `q == 0`, which fails the
         // test and correctly selects the u128 fallback.
         let q = 1_000_000_000u64 / freq;
         let scale = if q * freq == 1_000_000_000 { q } else { 0 };
@@ -328,7 +328,7 @@ pub(super) fn tls_new(dtor: Option<TlsDtor>) -> Option<TlsSlotImpl> {
 #[inline]
 pub(super) fn tls_get(slot: &TlsSlotImpl) -> *mut c_void {
     // SAFETY: index came from a successful FlsAlloc and is never freed (slots
-    // live for the process — mirrors upstream).
+    // live for the process; mirrors upstream).
     unsafe { FlsGetValue(slot.0) }
 }
 

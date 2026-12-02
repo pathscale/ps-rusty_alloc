@@ -212,7 +212,7 @@ on allocator instructions; code size +361 bytes gzipped on wasm.
 
 - **A failed re-commit no longer hands out unbacked memory (Windows, purging
   on).** With `purge_delay >= 0` and `purge_decommits` on, a freed span is
-  decommitted, and reuse re-commits it — but the result of that commit was
+  decommitted, and reuse re-commits it; but the result of that commit was
   discarded. Windows has no overcommit, so `MEM_COMMIT` fails once the
   system's commit is exhausted, and the span was carved anyway: the first
   store into it was an access violation in `page_extend`. One was seen in a
@@ -252,23 +252,23 @@ on allocator instructions; code size +361 bytes gzipped on wasm.
 
 - **Growing a huge block with `realloc` copied its whole reservation.** A
   huge segment's page reported its usable size as the chunk-rounded
-  reservation minus the header — 64 MiB for a 33 MB request, 96 MiB for a
-  64 MB one — and `realloc` copies `usable_size` bytes when it moves a block,
+  reservation minus the header; 64 MiB for a 33 MB request, 96 MiB for a
+  64 MB one; and `realloc` copies `usable_size` bytes when it moves a block,
   so growing a 33 MB block copied, and first-touched on both sides, twice what
   the caller had written; `zalloc` on a recycled chunk zeroed the same extent.
   A consumer measured the two `realloc` steps that cross the segment size at
   **1.41x and 1.23x mimalloc, 0/6 pairs**, with every step below it faster
   than mimalloc, and a `Vec` pushed to 64 MB at 1.23x
   (`docs/plans/youslowbro.md` §3). The page now reports the request rounded
-  up to a slice — upstream's `psize`, and what `mi_usable_size` returns there
-  — while the reservation itself is unchanged. On the consumer's own
+  up to a slice; upstream's `psize`, and what `mi_usable_size` returns there
+ ; while the reservation itself is unchanged. On the consumer's own
   harness, pinned and ABBA-paired against the tree before the fix: see the
   LEDGER entry for the numbers. `tests/alloc_core.rs::huge_usable_size_is_the_request_not_the_reservation`
   pins the reported size and the bytes a move preserves.
 - **The options pass made 251 allocations through the global allocator on
   the first allocation of every process.** `options::ensure_init` built its
   38 x 2 environment keys with `to_uppercase` and `format!` and read them with
-  `std::env::var`, every one an owned `String` — inside the heap that was
+  `std::env::var`, every one an owned `String`; inside the heap that was
   still being set up, and on every short CLI run. mimalloc makes none. The
   keys are now built in a stack buffer sized by the table and read through
   `prim::getenv` (a raw `getenv` / `GetEnvironmentVariableA`, the calls
@@ -283,14 +283,14 @@ on allocator instructions; code size +361 bytes gzipped on wasm.
 - **A cross-thread double free could hang the next collect instead of
   aborting.** The README says a double free aborts "on both the local and the
   cross-thread path". The cross-thread arm of that check lived in
-  `page_collect` and compared the drained chain's length against `used` —
+  `page_collect` and compared the drained chain's length against `used`;
   AFTER walking the chain. A block freed twice from another thread is linked
   onto `xthread_free` twice, which makes the chain CYCLIC, so the walk never
   reached the compare: the owner's next collect, or on an abandoned page the
   next reclaim, spun forever, and nothing aborted. Now `remote_free` refuses a
-  block that is already the chain head — one compare on the cross-thread arm,
+  block that is already the chain head; one compare on the cross-thread arm,
   and the local path is byte-identical, checked on the x86-64 release
-  assembly for Windows and Linux — and the collect walk is bounded by `used`,
+  assembly for Windows and Linux; and the collect walk is bounded by `used`,
   so the interleaved case (A, B, A) aborts on the first collect instead of
   hanging. Four child-process regressions in `tests/double_free.rs` (a block
   abandoned by a dying thread; `set_default_heap` then exit; a first-class
@@ -352,7 +352,7 @@ on allocator instructions; code size +361 bytes gzipped on wasm.
 ### Performance
 
 - **Process start-up: the options pass walks the environment once** (Linux)
-  instead of calling `getenv` 76 times, each of which walked all of it —
+  instead of calling `getenv` 76 times, each of which walked all of it;
   about 25,000 fewer instructions on the first allocation of every process
   (a one-line `sort` −1.6 % whole-process), more with a larger environment.
   Same semantics, pinned by `tests/options_env.rs`.
@@ -384,8 +384,8 @@ on allocator instructions; code size +361 bytes gzipped on wasm.
   free paths, each measured alone under callgrind on opscan and on real
   programs; `docs/LEDGER.md` (CURIOSITY) has every number and the seven
   refutations. The largest: `realloc(NULL, n)` no longer pays the moving
-  path's five-register frame — Lua routes every allocation through
-  `realloc`, and its allocator instruction count fell **39.9 %** — and
+  path's five-register frame; Lua routes every allocation through
+  `realloc`, and its allocator instruction count fell **39.9 %**; and
   `malloc_slow` is a tail call again, which with a leaf `calloc` fast path, a
   single-branch keep-one-warm test, a load-first `options::get` and a
   thread-local that LLVM had hoisted above its guard takes opscan
@@ -419,9 +419,9 @@ on allocator instructions; code size +361 bytes gzipped on wasm.
   below half of the 64 MiB it reported). The address space reserved for a
   huge block is exactly what it was.
 - **What was NOT taken from the Openheimer campaign, and why.** The
-  campaign's log carries 202 findings; 139 of them are one probe — an
+  campaign's log carries 202 findings; 139 of them are one probe; an
   internal `unsafe fn` handed null, `0x1`, or an address just past a
-  constant "floor" — chased through 25 helpers and up a ladder of floors
+  constant "floor"; chased through 25 helpers and up a ladder of floors
   (`0x1000`, `0x10000`, `SEGMENT_SIZE`, then 2×, 3×, 4× that) and finally
   answered with a segment-map membership lookup on every internal handle:
   `page_of`, `page_index`, `page_area`, `free_local`, `retire_emptied`,
@@ -429,11 +429,11 @@ on allocator instructions; code size +361 bytes gzipped on wasm.
   twenty more. Those guards validated contracts the caller inside this crate
   already upholds, duplicated the residual the threat model accepts for `free`
   (R-001: release `free` trusts its pointer's window), and taxed the hot path
-  — `free` +27, `realloc` +164, `page_extend` +68 instructions when the
+ ; `free` +27, `realloc` +164, `page_extend` +68 instructions when the
   campaign stopped, which it never measured. None of it landed. What did:
-  every check on a value a caller can actually choose — sizes, counts,
+  every check on a value a caller can actually choose; sizes, counts,
   alignments, offsets, option values, out-pointers, C strings, heap handles at
-  the C ABI, `manage_os_memory` ranges — on paths that are cold or, for
+  the C ABI, `manage_os_memory` ranges; on paths that are cold or, for
   `free`, cost the local path nothing. x86-64 release assembly against 2.2.0,
   Windows / Linux: `free` +4 / +4 (both on the cross-thread arm; no frame),
   `malloc` 0 / 0, `malloc_aligned_at` 0 / 0, `realloc` +7 / +6,
@@ -453,7 +453,7 @@ on allocator instructions; code size +361 bytes gzipped on wasm.
   payload and computed that bound with a hardcoded shift whose constant term is
   really `SEGMENT_SLICE_SIZE / 4096`. At the shipped 64 KiB slice the literal
   was right; under `--cfg ra_small_profile` the slice is 4 KiB, so the bound
-  was **256 bytes instead of 4 KiB** — sixteen times too small. For a 512-byte
+  was **256 bytes instead of 4 KiB**; sixteen times too small. For a 512-byte
   class the batch computed to 0 and was clamped to 1, leaving every page with
   `capacity == 1` and no second block for the fast path to find. Counted over
   100,000 alloc+free pairs at the small profile, entries into `malloc_generic`
@@ -461,12 +461,12 @@ on allocator instructions; code size +361 bytes gzipped on wasm.
   0.2500**, with page carve-and-retire churn falling from 195 per 100,000 to
   24/32/49. On a 32-bit host the 512-vs-513 step inverts from +8.6 % (slower)
   to −36 % (faster), about **1.9× faster at 512**. **Measured on silicon** too
-  — a XIAO ESP32-S3, `main` against the fix on one board with identical
+ ; a XIAO ESP32-S3, `main` against the fix on one board with identical
   checksums and floor: **13.0 % faster** on 32 B ping-pong, **15.7 %** on a
   64-block mixed batch, **15.3 %** on 8-512 B churn, and 1.1 % at 2,048 B,
   which is on the bin route this does not touch. Found by the Kairos RTOS
   report (`docs/plans/finished/fixed-prim-small-step.md` §8.7).
-  **The default geometry is unchanged** — the derived constant equals the old
+  **The default geometry is unchanged**; the derived constant equals the old
   literal there, and the all-features x86-64 assembly diff moves no executable
   function.
 
@@ -474,12 +474,12 @@ on allocator instructions; code size +361 bytes gzipped on wasm.
 
 - **`--cfg ra_generic_collect="64" | "4096" | "65536"`**, so a bare-metal
   firmware can move the periodic-collect heartbeat. It is the only lever over a
-  real trade — a sweep returns an empty page, and the next allocation of that
+  real trade; a sweep returns an empty page, and the next allocation of that
   class carves and extends a fresh one, so a short period costs page churn
-  while a long one costs capacity — and it was unreachable: `options::set` is a
+  while a long one costs capacity; and it was unreachable: `options::set` is a
   no-op under `ONE_REGION`, and the option's own doc told firmwares to "change
   the default it is built with" when no cfg existed. The default does not move.
-- **`prim::fixed::shape_of(size) -> Shape`** — page bytes, dedicated segments
+- **`prim::fixed::shape_of(size) -> Shape`**; page bytes, dedicated segments
   and `direct_route`, `const` and derived from the active geometry. Answers
   "which page kind, and how many region bytes, does this size cost", which
   `region_stats()` cannot because it reports over region extents.
@@ -495,19 +495,19 @@ on allocator instructions; code size +361 bytes gzipped on wasm.
 
 - **`--cfg ra_segment_size="256k"`, for a firmware whose allocation unit is
   tens of kilobytes.** A segment's slice 0 is its header, so the largest object
-  that can share a segment is `SEGMENT_SIZE - SEGMENT_SLICE_SIZE` — 61,440
-  bytes at the default small profile — and one byte over that takes a dedicated
+  that can share a segment is `SEGMENT_SIZE - SEGMENT_SLICE_SIZE`; 61,440
+  bytes at the default small profile; and one byte over that takes a dedicated
   run of segments. Since no allocation of `SEGMENT_SIZE` can share a segment
   with its own metadata, a 64 KiB request costs **two** segments and a 128 KiB
   request three. A `rusty_zstd` firmware measured the consequence on an
   ESP32-S3: one 64 KiB block served from a 256 KiB region, the second refused
   with 192 KiB unused. The flag moves the small profile to an 8 KiB slice x 32,
   raising `LARGEST_SHARED_ALLOC` to 253,952 so a 64 KiB request becomes a span
-  three of which pack into one segment — **3 blocks instead of 1 in the same
+  three of which pack into one segment; **3 blocks instead of 1 in the same
   256 KiB region, measured on the board**. Opt-in, because it doubles the page
   floor `(classes touched) x slice` that a small-object workload pays.
 - **`prim::fixed::LARGEST_SHARED_ALLOC`, `dedicated_segments(size)` and
-  `region_for_allocs(size, count)`** — the sizing API that predicts the above at
+  `region_for_allocs(size, count)`**; the sizing API that predicts the above at
   compile time, instead of leaving a firmware to discover it on silicon.
   `region_for_allocs` also counts the segment the first small allocation claims,
   which is what took the reporting firmware from two blocks to one.
@@ -542,8 +542,8 @@ on allocator instructions; code size +361 bytes gzipped on wasm.
 and would have made this 3.0.0. It ships as a patch deliberately: `Region`
 was introduced one release ago in 2.0.4, at the default geometry its old
 alignment was 32 MiB and its own docs called that unhonourable by any
-chip-sized `.bss`, and the documented use — `static HEAP: Region<N>` then
-`HEAP.give()` — cannot observe the change. `size_of::<Region<N>>()`,
+chip-sized `.bss`, and the documented use; `static HEAP: Region<N>` then
+`HEAP.give()`; cannot observe the change. `size_of::<Region<N>>()`,
 `Region::USABLE` and every other signature are untouched.
 
 **If you depend on the old alignment for a reason of your own, set
@@ -562,16 +562,16 @@ front of it. Nothing else in the public API changed except the added
   is 16-byte aligned (`REGION_ALIGN`, new), `usable_bytes` / `MIN_REGION` /
   `good_region_size` are exact from any 16-byte-aligned base, and the
   firmware that reported the gap (`docs/plans/finished/region-alignment-dissolve.md`)
-  gets **24,144 bytes of stack back** with `.bss` unchanged — the 24,148 that
+  gets **24,144 bytes of stack back** with `.bss` unchanged; the 24,148 that
   `size -A` could never show. The price is three instructions on every
   `free` on the ESP32-S3 (39 against 36), 9–17 ns per alloc/free pair on the
   board. **`--cfg ra_aligned_region`** (new) keeps the address mask and the
-  segment alignment — the 2.0.4 layout, gap included — for a firmware that
+  segment alignment; the 2.0.4 layout, gap included; for a firmware that
   would rather have those; every sizing rule, the backend's placement and
   `Region`'s alignment follow the flag. Hosted builds are unchanged to the
   instruction. `FERR_MISALIGNED` still exists and still fires: a base off
   the 16-byte grid with an exact length loses its last segment to the
-  run-up, exactly as before — `Region` cannot produce one. Strictly, a
+  run-up, exactly as before; `Region` cannot produce one. Strictly, a
   type's alignment moving is observable; nothing a firmware does with
   `Region` depends on it.
 - The arena layer folds on `FIXED_REGION` (any fixed-region target) rather
@@ -623,7 +623,7 @@ front of it. Nothing else in the public API changed except the added
   65536`. Against a round *unaligned* region the honest gain is +2,828 bytes
   of stack for the same usable heap: the alignment gap the linker leaves
   before an aligned static is charged to no section, so a `.bss` delta
-  overstates it — the `Region` docs say so.
+  overstates it; the `Region` docs say so.
 - `FERR_MISALIGNED` (0xF141), `FIXED_PAGE` (now `pub`),
   `take_first_heap_box` / `is_first_heap_box`.
 
@@ -674,7 +674,7 @@ front of it. Nothing else in the public API changed except the added
   and `manage_os_memory_ex` return `Err` there, and `options::set` /
   `set_default` are no-ops. Neither had a working meaning on a chip before.
 - README embedded figures refreshed from a same-day board run of both arms:
-  2.80x / 2.17x / 3.98x / 1.45x (the 2.0.0-era rows were 7-9 % stale — 2.0.2's
+  2.80x / 2.17x / 3.98x / 1.45x (the 2.0.0-era rows were 7-9 % stale; 2.0.2's
   free fold had already moved them), the cost table above, the region-sizing
   advice, and the placement caution for kernel comparisons across allocators.
 
@@ -684,9 +684,9 @@ front of it. Nothing else in the public API changed except the added
 
 - **Firmware code size halved: `--cfg ra_single_threaded` now prunes what it
   promises.** The cfg used to change only correctness assumptions; the code
-  that a single context can never reach — abandoning a segment when a thread
+  that a single context can never reach; abandoning a segment when a thread
   ends, adopting one back, the delayed list a cross-thread free lands on, the
-  thread-exit hook — was still linked. On an ESP32-S3 firmware built both ways
+  thread-exit hook; was still linked. On an ESP32-S3 firmware built both ways
   from one source, the allocator's flash cost fell from **+16,584 B to
   +7,860 B** and its attributable code from 16,256 B to 8,262 B, measured with
   `size -A` and `nm --size-sort` on the linked ELF, one brick at a time. One
@@ -706,8 +706,8 @@ front of it. Nothing else in the public API changed except the added
 - **Guarded-object sampling ran on targets that cannot protect a page.**
   `prim::fixed` and `prim::wasm` return `Err` from `protect`; the sampler used
   to accept a rate anyway and hand out a dedicated segment with an unprotected
-  trailing page — the full cost of a guarded object and none of the protection
-  — while `try_guarded` and the ChaCha block function it samples with stayed in
+  trailing page; the full cost of a guarded object and none of the protection
+ ; while `try_guarded` and the ChaCha block function it samples with stayed in
   a `secure`-off image. Guarded sampling is now compiled out where no guard
   page can exist (`guarded_set_sample_rate` leaves it off there), and a heap's
   CSPRNG is seeded only where something draws from it. On the ESP32-S3 that was
@@ -719,7 +719,7 @@ front of it. Nothing else in the public API changed except the added
   rotted unseen; it now builds, and CI clippies each optional feature alone.
 - A `prim::fixed` unit test asserted that a `SEGMENT_SIZE`-aligned page cannot
   come out of a region smaller than a segment, which is only true when the
-  region does not straddle a boundary — the loader decides that, and on
+  region does not straddle a boundary; the loader decides that, and on
   2026-09-08 it put CI's 512 KiB window across a 32 MiB line. The allocator was
   right; the test now decides from the address.
 
@@ -727,7 +727,7 @@ front of it. Nothing else in the public API changed except the added
 
 ### Added
 
-- `prim::fixed::MIN_REGION` and `prim::fixed::usable_bytes(base, len)` — a
+- `prim::fixed::MIN_REGION` and `prim::fixed::usable_bytes(base, len)`; a
   firmware can now size its heap region at COMPILE time
   (`const _: () = assert!(N >= MIN_REGION)`) instead of discovering the answer
   on silicon, and can log how much of a region can actually back segments. The
@@ -745,7 +745,7 @@ front of it. Nothing else in the public API changed except the added
   32 MiB, so a kilobyte-scale region returned `Ok(())`, linked clean, and then
   failed every allocation on the board with a backtrace pointing at whatever
   allocated first. It now returns `FERR_GEOMETRY`, checked against the real base
-  address rather than the length alone — an unaligned base needs up to
+  address rather than the length alone; an unaligned base needs up to
   `SEGMENT_SIZE - 1` more than a length test would demand.
 - **An allocating interrupt handler hung the firmware silently.**
   `prim::fixed`'s lock is not reentrant, and on a single-context target a lock
@@ -762,7 +762,7 @@ front of it. Nothing else in the public API changed except the added
 ### Changed
 
 - `portable-atomic` is `optional` and enabled by `std`, so it is pulled only
-  where it is reachable — a target without 64-bit atomics that also has `std`.
+  where it is reachable; a target without 64-bit atomics that also has `std`.
   A `no_std` firmware was fetching and compiling a crate it then discarded at
   link time. Costs nothing on the device either way; it buys an accurate
   dependency graph in an SBOM or a `cargo audit`.
@@ -786,8 +786,8 @@ features, which is the overwhelming majority.
   `rusty_alloc` dependencies -- tested by applying it, not assumed.
 - **`heap::Heap` gained a field** (`generic_countdown`). Every field on it is
   `pub` and it is not `#[non_exhaustive]`, so a struct literal naming all
-  fields no longer compiles. Nothing constructs a `Heap` that way in practice —
-  it needs raw pointers and a `PageQueue` array — but semver is semver.
+  fields no longer compiles. Nothing constructs a `Heap` that way in practice;
+  it needs raw pointers and a `PageQueue` array; but semver is semver.
 
 ### Fixed
 
@@ -803,7 +803,7 @@ features, which is the overwhelming majority.
   per-heap countdown on the generic path, as upstream.
 - *(heap)* **the generic path reported OOM while holding reclaimable memory.**
   It now reclaims once and retries before returning null. Free on the happy
-  path — it runs only when the allocation was about to fail.
+  path; it runs only when the allocation was about to fail.
 - *(segment)* an exclusive arena's huge-path allocations could escape to the OS
   instead of failing, diverging from `mi_segment_huge_page_alloc`.
 - *(arena)* the chunk bitmap scan stopped at the first word: an arena of more
@@ -821,7 +821,7 @@ features, which is the overwhelming majority.
 - `ra_small_profile`: a second geometry (4 KiB slices, 64 KiB segments) for
   parts with kilobytes rather than gigabytes. Non-additive, so it is a `--cfg`
   rather than a feature.
-- `prim::fixed`, a fixed-region backend for targets with no OS —
+- `prim::fixed`, a fixed-region backend for targets with no OS;
   `init_region`, `region_stats`.
 - `options::GENERIC_COLLECT`, the index of the `generic_collect` option.
 - `segment_map::range_table_overflowed`, an observable latch for the
@@ -852,7 +852,7 @@ features, which is the overwhelming majority.
   (64 live blocks, random 8-512 B), measured in node with a subtracted harness
   floor and checksums proving work parity. A tight 2 KiB same-size loop is
   ~0.7x, for a reason `alloc.rs` already documents as measured-and-refuted.
-- **wasm modules are 8,551 bytes smaller (3,931 gzipped)** — the allocator's
+- **wasm modules are 8,551 bytes smaller (3,931 gzipped)**; the allocator's
   gzipped overhead on a minimal consumer falls from +7,760 to +3,829 bytes,
   roughly halving what it adds to a bundle. Two causes, both measured
   (`docs/plans/wasm-size.md`), plus a `tools/wasm-size.sh` CI ratchet so it
@@ -888,12 +888,12 @@ features, which is the overwhelming majority.
 
 ### Other
 
-- *(wasm)* dissolve the segment tax — slice-aligned segments and a free-slice pool (F2)
-- *(heap)* route every span-sized allocation in-segment — the segment tax, F1+F5
+- *(wasm)* dissolve the segment tax; slice-aligned segments and a free-slice pool (F2)
+- *(heap)* route every span-sized allocation in-segment; the segment tax, F1+F5
 
 ## [1.1.5](https://github.com/Remade-With-Rust/rusty_alloc/compare/rusty_alloc-v1.1.4...rusty_alloc-v1.1.5) - 2026-08-28
 
 ### Fixed
 
 - *(arena)* keep the public Arena shape, harden the adoption tests, own the census
-- *(wasm)* recycle freed segments — adopt-on-free arenas replace the no-op leak
+- *(wasm)* recycle freed segments; adopt-on-free arenas replace the no-op leak

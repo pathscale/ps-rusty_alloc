@@ -7,7 +7,7 @@
 //! left the segment tax standing: every huge reservation was rounded up to
 //! whole 32 MiB chunks, and a 33 MiB block permanently cost 64 MiB. The
 //! rounding existed because every segment base had to be SEGMENT_SIZE-aligned
-//! for `segment_of`'s pointer mask — and once wasm's `segment_of` resolves
+//! for `segment_of`'s pointer mask; and once wasm's `segment_of` resolves
 //! through the slice-granular base table instead (`segment_map::base_of`),
 //! that constraint is gone and this pool can hand memory around at 64 KiB
 //! slices.
@@ -21,7 +21,7 @@
 //! Bookkeeping only: nothing here dereferences the memory it tracks, which
 //! is also why the module compiles and unit-tests on every target even
 //! though only the wasm segment paths are wired to it. Single-threaded by
-//! platform (wasm32 without the threads proposal — the standing assumption
+//! platform (wasm32 without the threads proposal; the standing assumption
 //! of `prim/wasm.rs`); the atomics are for `static` soundness, not for
 //! concurrency, and are `Relaxed` throughout.
 
@@ -31,7 +31,7 @@ use crate::types::SEGMENT_SLICE_SIZE;
 
 /// Derived, not written down: this was a hardcoded `16` with a const assert
 /// pinning it to a 64 KiB slice, which made the slice size unchangeable
-/// (P2 of `docs/plans/small-metal.md` — it was one of exactly two lines in the
+/// (P2 of `docs/plans/small-metal.md`; it was one of exactly two lines in the
 /// crate that refused a different geometry).
 const SLICE_SHIFT: usize = SEGMENT_SLICE_SIZE.trailing_zeros() as usize;
 const _: () = assert!(1 << SLICE_SHIFT == SEGMENT_SLICE_SIZE);
@@ -51,7 +51,7 @@ fn bit(idx: usize) -> (usize, u32) {
 }
 
 /// Return `[base, base + size)` to the pool. `false` (and no state change)
-/// when the range is not slice-granular or not addressable by the map —
+/// when the range is not slice-granular or not addressable by the map;
 /// the caller falls through to `os::free`, exactly as adoption does.
 ///
 /// Slice 0 is never accepted: address 0 is the null page and the module's
@@ -82,7 +82,7 @@ pub fn free_range(base: usize, size: usize) -> bool {
 }
 
 /// First-fit run of `slices` free slices. Returns the run's base address and
-/// clears its bits, or `None` — the caller reserves fresh memory instead.
+/// clears its bits, or `None`; the caller reserves fresh memory instead.
 pub fn alloc_run(slices: usize) -> Option<usize> {
     if slices == 0 || slices > SLOTS {
         return None;
@@ -94,7 +94,7 @@ pub fn alloc_run(slices: usize) -> Option<usize> {
         let word = FREE[w].load(Ordering::Relaxed);
         if word == 0 && idx.is_multiple_of(WORD_BITS) {
             // Whole word empty: skip it. Resetting the run is correct, not
-            // merely convenient — a run cannot cross a zero word.
+            // merely convenient; a run cannot cross a zero word.
             run = 0;
             idx += WORD_BITS;
             continue;
@@ -123,7 +123,7 @@ mod tests {
 
     /// One lock, and a drain discipline: `alloc_run` is GLOBAL first-fit, so
     /// a test that leaves bits set hands the lowest-address run to whichever
-    /// test allocates next — the same cross-test aliasing the adoption tests
+    /// test allocates next; the same cross-test aliasing the adoption tests
     /// hit through VirtualAlloc adjacency. Every test therefore runs under
     /// the lock and exits with its window drained (all its freed slices
     /// allocated back out).
@@ -132,8 +132,8 @@ mod tests {
         LOCK.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Bytes for `n` slices. These tests are about the POOL's arithmetic —
-    /// runs, first fit, coalescing, word boundaries — all of which is counted
+    /// Bytes for `n` slices. These tests are about the POOL's arithmetic;
+    /// runs, first fit, coalescing, word boundaries; all of which is counted
     /// in slices, so they are written in slices. They used to be written in
     /// MiB, which silently assumed a 64 KiB slice and inverted the moment
     /// `SEGMENT_SLICE_SIZE` moved (P2, `docs/plans/small-metal.md`: at an

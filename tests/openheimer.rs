@@ -79,7 +79,7 @@ fn oh_f04_aligned_at_huge_offset_returns_null() {
     assert!(malloc_aligned_at(16, 8, usize::MAX).is_null());
 }
 
-/// F-04: `is_aligned_to` is total — a non-power-of-two align is `false`,
+/// F-04: `is_aligned_to` is total; a non-power-of-two align is `false`,
 /// never a `div` on a runtime divisor and never "aligned to 3".
 #[test]
 fn oh_f04_is_aligned_to_is_total() {

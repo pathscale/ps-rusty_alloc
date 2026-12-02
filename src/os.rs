@@ -1,7 +1,7 @@
 //! OS memory layer over [`crate::prim`] (mirrors upstream `src/os.c`).
 //!
 //! Adds to prim: cached configuration, page-size rounding, alignment
-//! validation, and the purge policy (decommit vs reset — `mi_option_purge_decommits`,
+//! validation, and the purge policy (decommit vs reset; `mi_option_purge_decommits`,
 //! wired to the options table in M7; until then callers pass the policy).
 
 use core::sync::atomic::{AtomicUsize, Ordering};
@@ -11,7 +11,7 @@ use crate::prim::{self, PrimError};
 /// A block of OS memory returned by [`alloc_aligned`].
 #[derive(Debug, Clone, Copy)]
 pub struct OsBlock {
-    /// Base address — aligned as requested; also the free handle.
+    /// Base address; aligned as requested; also the free handle.
     pub ptr: *mut u8,
     /// Rounded (page-multiple) size actually reserved.
     pub size: usize,
@@ -66,7 +66,7 @@ pub fn large_page_size() -> usize {
 /// Round `size` up to a whole number of OS pages (never 0).
 pub fn page_align_up(size: usize) -> usize {
     let ps = page_size();
-    // `div_ceil(ps) * ps` is a division by a RUNTIME value — a real `div`, and
+    // `div_ceil(ps) * ps` is a division by a RUNTIME value; a real `div`, and
     // this function is called from `purge`, `alloc_aligned` and the reservation
     // paths, so LLVM emitted one into each: 26 divide instructions across the
     // binary from this one line. Rounding up to a power of two is an add and a
@@ -75,7 +75,7 @@ pub fn page_align_up(size: usize) -> usize {
     // The mask is built from the page size's TRAILING ZEROS rather than from
     // `ps - 1` directly, which makes the power-of-two property structural
     // instead of assumed. `ps` is read from an atomic cache of an OS value, so
-    // nothing in the type system says it is a power of two — an earlier
+    // nothing in the type system says it is a power of two; an earlier
     // version asserted it and Kani (correctly) refused the proof, because
     // `ps - 1` underflows at `ps == 0` and the mask is only a round-up for a
     // power of two. `1 << (tz & 63)` is a power of two for EVERY input,
@@ -90,7 +90,7 @@ pub fn page_align_up(size: usize) -> usize {
     // Checked add: wrapping here is a silent shrink (OH-rusty_alloc-10).
     // `usize::MAX + 4095` wraps to a small page-aligned value in release, so
     // `good_size(usize::MAX)` would promise 0. Unrepresentable round-up keeps
-    // `base` — never shrinks, never panics. "Never 0": `size == 0` uses base 1.
+    // `base`; never shrinks, never panics. "Never 0": `size == 0` uses base 1.
     match base.checked_add(mask) {
         Some(s) => s & !mask,
         None => base,
@@ -122,7 +122,7 @@ pub fn alloc_aligned(
     // On a platform whose `free` cannot return memory (wasm), a freed block's
     // only afterlife is adoption as SEGMENT_SIZE arena chunks (see [`free`]).
     // A segment-aligned block with a ragged size would leave a sub-chunk tail
-    // with no such afterlife — up to SEGMENT_SIZE-page_size lost per HUGE
+    // with no such afterlife; up to SEGMENT_SIZE-page_size lost per HUGE
     // alloc/free cycle, which is an unbounded leak, not an overhead. Rounding
     // the size up makes every adoptable block exactly chunk-granular: the
     // overshoot is committed linear memory (wasm has no lazy commit), but it
@@ -140,7 +140,7 @@ pub fn alloc_aligned(
     let a = unsafe { prim::alloc(size, alignment, commit, allow_large)? };
     // `% alignment` by a RUNTIME divisor is a real `div`. Debug-only, but
     // `debug_checks` runs the whole datasweep corpus, so it is worth the mask
-    // — same substitution as the five release sites (D7).
+    //; same substitution as the five release sites (D7).
     // On a fixed region alignment is measured from the region's base, which
     // is where its segments stride from (`crate::REGION_STRIDES`). Computed
     // outside the assert so the check has no side effect to be skipped.
@@ -174,14 +174,14 @@ pub fn range_is_reserved(ptr: *const u8, size: usize) -> bool {
 pub unsafe fn free(block: OsBlock) -> Result<(), PrimError> {
     // Where the prim cannot return memory to the host (wasm: linear memory
     // never shrinks), dropping the block would leave it mapped but
-    // unreachable — the allocator would simply forget it. Adopt it as arena
+    // unreachable; the allocator would simply forget it. Adopt it as arena
     // chunks instead, which makes the arena the free list the no-op prim
     // `free` relies on. Compiled out entirely where `free` works.
     if !prim::FREE_RETURNS_MEMORY && crate::arena::adopt_os_block(block.ptr, block.size).is_some() {
         return Ok(());
     }
-    // Slice-granular fallback (F2): blocks adoption cannot take — heap
-    // descriptors are page-granular, and on wasm a page IS a slice — recycle
+    // Slice-granular fallback (F2): blocks adoption cannot take; heap
+    // descriptors are page-granular, and on wasm a page IS a slice; recycle
     // through the slice pool instead of hitting the no-op prim free. This
     // closes the residual descriptor leak recorded in wasm-recycling.md.
     #[cfg(all(target_arch = "wasm32", not(miri)))]

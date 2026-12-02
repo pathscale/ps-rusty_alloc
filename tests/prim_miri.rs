@@ -1,6 +1,6 @@
 //! G4 shape: the os-layer logic runs under miri against the mock prim backend
 //! (`cargo +nightly miri test --test prim_miri`). Native semantics (zeroing,
-//! decommit faults, TLS destructors) are covered by `tests/prim.rs` instead —
+//! decommit faults, TLS destructors) are covered by `tests/prim.rs` instead;
 //! the mock deliberately does not model them.
 
 #![cfg(miri)]

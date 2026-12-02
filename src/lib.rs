@@ -1,13 +1,13 @@
-//! rusty_alloc core — a pure-Rust remake of mimalloc v2.4.5.
+//! rusty_alloc core; a pure-Rust remake of mimalloc v2.4.5.
 //!
 //! Plan of record: `docs/plans/rusty_alloc_v1.md`. Module map mirrors upstream C
 //! files 1:1 (plan §6) so every diff-vs-oracle conversation has a shared map.
 //!
-//! Milestone status: **M4** — per-thread heaps, lock-free cross-thread frees
+//! Milestone status: **M4**; per-thread heaps, lock-free cross-thread frees
 //! (the loom-modeled xthread/delayed protocol), thread-exit abandonment and
 //! segment reclaim. No global lock anywhere on the alloc/free paths.
 //!
-//! std note: M4's TLS fast path uses `thread_local!` (const-init, !Drop — the
+//! std note: M4's TLS fast path uses `thread_local!` (const-init, !Drop; the
 //! R1 spike measured it at atomic-load parity). Without `std` on unix the
 //! thread-locals are pthread keys and the crate is fully multi-threaded; see
 //! `docs/no_std.md`.
@@ -19,7 +19,7 @@
 // P3 of `docs/plans/small-metal.md`: the three things the crate used `std` FOR.
 //
 // These live here, above the `mod` lines, because `macro_rules!` is TEXTUALLY
-// scoped — a macro defined after a module is invisible inside it.
+// scoped; a macro defined after a module is invisible inside it.
 // ---------------------------------------------------------------------------
 
 /// End the process immediately, without unwinding.
@@ -473,9 +473,9 @@ impl<T> SingleThreadCell<T> {
 /// fixed backend's unit tests, the OS prim still hands out real thread ids,
 /// and the suite spawns threads.
 ///
-/// What it buys: the cross-thread machinery — abandoning a segment when a
+/// What it buys: the cross-thread machinery; abandoning a segment when a
 /// thread ends, adopting one back, the delayed-free list a remote free lands
-/// on — is code that CANNOT execute here, and `ra_single_threaded` used to
+/// on; is code that CANNOT execute here, and `ra_single_threaded` used to
 /// prune none of it. The linker kept `adopt_segment` (1,154 B) and
 /// `drain_delayed` (995 B) in an ESP32-S3 firmware that had asserted a single
 /// context. Each consumer of this constant folds one branch so that code
@@ -484,7 +484,7 @@ impl<T> SingleThreadCell<T> {
 /// (`docs/plans/finished/firmware-code-size.md`, lever 1).
 ///
 /// A `const`, not a `cfg`, so every site reads as `if ONE_THREAD` and a host
-/// build compiles both arms — the pruned code is type-checked and unit-tested
+/// build compiles both arms; the pruned code is type-checked and unit-tested
 /// everywhere, and only linked where it can run.
 pub(crate) const ONE_THREAD: bool = cfg!(any(
     all(
@@ -508,8 +508,8 @@ pub(crate) const ONE_THREAD: bool = cfg!(any(
 /// an overflow faults on the first byte past the object. `prim::fixed` and
 /// `prim::wasm` have no MMU and return `Err` from `protect`; there the
 /// sampler used to run anyway and hand out a dedicated segment with an
-/// UNPROTECTED trailing page — the whole cost of a guarded object and none of
-/// the protection — while `try_guarded` (1,641 B) and the ChaCha block it
+/// UNPROTECTED trailing page; the whole cost of a guarded object and none of
+/// the protection; while `try_guarded` (1,641 B) and the ChaCha block it
 /// samples with (725 B) stayed in an ESP32-S3 image with `secure` off. The
 /// runtime gate (`guarded_rate`) could not remove them: it is a field, and a
 /// linker cannot prove a field is zero. Every consumer folds on this constant
@@ -521,7 +521,7 @@ pub(crate) const GUARD_PAGES: bool = cfg!(any(unix, windows, miri));
 pub(crate) const RNG_USED: bool = GUARD_PAGES || cfg!(feature = "secure");
 
 /// `true` where the prim is `prim::fixed`: one region, handed over once, with
-/// no OS behind it. The arena layer folds on this constant — there is nothing
+/// no OS behind it. The arena layer folds on this constant; there is nothing
 /// to reserve from, and a range managed from outside would carve its chunks
 /// on absolute segment boundaries, which are not this target's strides
 /// ([`REGION_STRIDES`]).
@@ -537,7 +537,7 @@ pub(crate) const FIXED_REGION: bool = cfg!(all(
 /// `--cfg ra_aligned_region` asks for the hosted mask instead.
 ///
 /// A hosted allocator recovers a block's segment by masking the pointer,
-/// which is why its segments — and any region holding them — must be
+/// which is why its segments; and any region holding them; must be
 /// `SEGMENT_SIZE`-aligned. On a fixed RAM map that alignment is paid as the
 /// gap the linker leaves before the aligned static: 24,148 bytes on the
 /// ESP32-S3 firmware that measured it, up to `SEGMENT_SIZE - 1` in general,
@@ -545,13 +545,13 @@ pub(crate) const FIXED_REGION: bool = cfg!(all(
 /// The backend already holds the region's base, so `segment_of` masks the
 /// OFFSET from it instead, every alignment the backend serves is measured
 /// from that base, and a region needs only `MAX_ALIGN_SIZE` alignment. wasm
-/// dissolved the same constraint with a slice table for the same reason —
-/// its scarce resource is space — and the hosted arms keep the mask, byte
+/// dissolved the same constraint with a slice table for the same reason;
+/// its scarce resource is space; and the hosted arms keep the mask, byte
 /// for byte.
 ///
 /// The price is on `segment_of`, and it is recorded there: the free path
-/// grows from 36 to 39 instructions on the ESP32-S3 — a load of the base
-/// and two subtractions where the mask was a literal and an `and` — which
+/// grows from 36 to 39 instructions on the ESP32-S3; a load of the base
+/// and two subtractions where the mask was a literal and an `and`; which
 /// the board prices at 9–17 ns per alloc/free pair (1.5–3 %) on its
 /// small-object benches. A firmware that would rather have those than the
 /// RAM sets `--cfg ra_aligned_region`: the mask is back,
@@ -570,14 +570,14 @@ pub(crate) const REGION_STRIDES: bool = FIXED_REGION && !cfg!(ra_aligned_region)
 /// thread's heap is copied from). On a chip there is no OS to reserve from,
 /// exactly one range whose bounds the backend already holds, no environment
 /// and no tuner, and one heap for the life of the program. Each of the four
-/// folds on this constant to what a single region needs — nothing, a bounds
-/// check, the compiled-in defaults, a copy from flash — and the linker drops
+/// folds on this constant to what a single region needs; nothing, a bounds
+/// check, the compiled-in defaults, a copy from flash; and the linker drops
 /// the rest (`docs/plans/finished/firmware-what-is-left.md` §3 and §7).
 ///
 /// What a firmware loses by it, stated rather than hidden: `options::set` is
-/// a no-op there, and — on [`FIXED_REGION`], which this implies —
+/// a no-op there, and; on [`FIXED_REGION`], which this implies;
 /// `arena::reserve_*` and `manage_os_memory_ex` return `Err`. Neither had a
-/// working meaning on a chip before — an arena carved from the one region
+/// working meaning on a chip before; an arena carved from the one region
 /// only added an indirection to the same bytes, and an option set at run
 /// time on a target with no environment was already the exception rather
 /// than the rule.
@@ -628,7 +628,7 @@ pub use bins::good_size;
 pub use global::RustyAlloc;
 
 /// Rebuild a pointer at `addr` keeping `p`'s provenance. Used wherever an
-/// address round-trips through an integer (atomic words, encoded links) — the
+/// address round-trips through an integer (atomic words, encoded links); the
 /// thrice-learned law: provenance and reachability follow POINTERS.
 #[inline]
 pub fn ptr_with_addr<T>(p: *mut T, addr: usize) -> *mut T {

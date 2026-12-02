@@ -2,16 +2,16 @@
 //! side). A page is a slice-span inside a segment holding blocks of ONE size.
 //!
 //! The three lists (the mimalloc signature move):
-//! - `free`        — the allocation fast path pops here; when it runs dry the
+//! - `free`       ; the allocation fast path pops here; when it runs dry the
 //!   slow path runs at a regular cadence (the heartbeat).
-//! - `local_free`  — frees from the owning thread; swapped into `free` on
+//! - `local_free` ; frees from the owning thread; swapped into `free` on
 //!   collect. Separate so the fast list running dry MEANS a heartbeat is due.
-//! - `xthread_free` — frees from OTHER threads: an atomic word packing a
+//! - `xthread_free`; frees from OTHER threads: an atomic word packing a
 //!   block-list head with a 2-bit protocol flag (loom-modeled in
 //!   `tests/loom_xthread.rs`, which is the specification):
 //!   `NORMAL` remote pushes land here; `DELAYED` remotes nudge the OWNER's
 //!   delayed list instead (page invisible to scans: full queue / large span);
-//!   `FREEING` transient guard while a remote dereferences the heap pointer —
+//!   `FREEING` transient guard while a remote dereferences the heap pointer;
 //!   the abandoner spins this out before heap teardown; `NEVER` abandoned.
 //!
 //! Owner-only fields (everything non-atomic) are mutated exclusively by the
@@ -20,8 +20,8 @@
 use core::ptr;
 use core::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 
-/// `Page::flags` bits. The FREE fast path must answer one question — "is this
-/// a plain binned page I can just push onto?" — and it used to answer it with
+/// `Page::flags` bits. The FREE fast path must answer one question; "is this
+/// a plain binned page I can just push onto?"; and it used to answer it with
 /// three separate loads (`has_aligned`, `bin == BIN_HUGE`, `in_full`) plus the
 /// segment's `kind`. Folding them into one byte turns that into a single load
 /// and a single test-against-zero (M9 brick #3).
@@ -66,14 +66,14 @@ pub const XFLAG_NEVER: usize = 3;
 #[repr(C)]
 pub struct Block {
     /// Next free block. In the default build this is a plain pointer (the
-    /// oracle's release default). Under `secure` it is ENCODED — see
+    /// oracle's release default). Under `secure` it is ENCODED; see
     /// [`block_set_next`]/[`block_next`]: `enc = (next + key2) ^ key1`, so an
     /// overflow that overwrites the link cannot steer the allocator without
     /// knowing both per-page keys, and a link that decodes outside the
     /// carrying block's own segment, or off block alignment, aborts instead of
     /// being followed.
     ///
-    /// Note the DEFAULT build performs neither the encoding nor the check —
+    /// Note the DEFAULT build performs neither the encoding nor the check;
     /// a link overwrite steers it freely. That is deliberate parity with the
     /// oracle's release default, and it makes enabling `secure` a security
     /// decision rather than a performance one. See `docs/threat-model.md`.
@@ -83,24 +83,24 @@ pub struct Block {
 /// Modular inverse of an ODD `n` mod 2^64 (Newton–Raphson, 5 doublings).
 ///
 /// Used by the `blockmap` feature to turn an address delta into a block index
-/// WITHOUT a division. Block sizes here are not powers of two — the bins run
-/// `5,6,7,8 << k`, giving 24, 40, 80, 96, 112… — so the obvious
+/// WITHOUT a division. Block sizes here are not powers of two; the bins run
+/// `5,6,7,8 << k`, giving 24, 40, 80, 96, 112…; so the obvious
 /// `delta / block_size` is a real hardware divide on the allocation hot path,
 /// which costs more than the whole check it would serve.
 ///
 /// The trick works because `delta` is always an exact multiple of the block
 /// size for a genuine block. Write `block_size = odd << k`; then
 /// `delta / block_size == (delta >> k) * inverse(odd)` in wrapping 64-bit
-/// arithmetic — one shift and one multiply.
+/// arithmetic; one shift and one multiply.
 ///
-/// For a delta that is NOT an exact multiple — a corrupted or misaligned
-/// pointer — the result is one of two things, and BOTH are safe, though the
+/// For a delta that is NOT an exact multiple; a corrupted or misaligned
+/// pointer; the result is one of two things, and BOTH are safe, though the
 /// first is not what a first reading suggests:
 ///
 /// - offset below `2^k`: the shift discards it, so the result is the index of
 ///   the CONTAINING block. For `block_size = 24` (`k = 3`), `4*24 + 1` gives
-///   index 4, not garbage. That is correct behaviour for a liveness map — a
-///   pointer inside block 4 should consult block 4's bit — but it means this
+///   index 4, not garbage. That is correct behaviour for a liveness map; a
+///   pointer inside block 4 should consult block 4's bit; but it means this
 ///   is NOT a free alignment check, which an earlier version of this comment
 ///   wrongly claimed. Alignment is `link_is_plausible`'s job.
 /// - any larger non-multiple: a garbage index, which overwhelmingly fails the
@@ -112,7 +112,7 @@ pub struct Block {
 pub(crate) const fn odd_mod_inverse(n: usize) -> usize {
     debug_assert!(n % 2 == 1);
     // x = n is correct to 3 bits; each Newton step doubles that: 6, 12, 24,
-    // 48, 96 — so five steps cover 64 bits with room to spare.
+    // 48, 96; so five steps cover 64 bits with room to spare.
     let mut x = n;
     let mut i = 0;
     while i < 5 {
@@ -149,7 +149,7 @@ pub(crate) fn blockmap_abort() -> ! {
 ///
 /// **This is the check that actually stops R-005.** Encoding and bounds both
 /// try to keep a link from being FORGED; this one detects what a forgery is
-/// FOR — the allocator handing out a block that is already live — and so it
+/// FOR; the allocator handing out a block that is already live; and so it
 /// does not care how the link was produced. It carries no key, and the map is
 /// not part of the free list, so unlike the encoding it is not undone by an
 /// attacker with a read primitive.
@@ -167,7 +167,7 @@ unsafe fn blockmap_transition(page: *mut Page, b: *const u8, to_live: bool) {
     unsafe {
         let payload = (*page).payload;
         if payload.is_null() {
-            // Huge/large single-block pages carve no map — nothing to track.
+            // Huge/large single-block pages carve no map; nothing to track.
             return;
         }
         let bsize = (*page).block_size;
@@ -198,14 +198,14 @@ unsafe fn blockmap_transition(page: *mut Page, b: *const u8, to_live: bool) {
 ///
 /// A page-scoped bound is sound and ~512x tighter (±64 KiB against ±32 MiB),
 /// and it was implemented and tested. It costs **+5 Ir/op** on the small and
-/// batch ops — `secure` goes from +14.99 to +21.97 per allocation, perl from
-/// 1.0160 to 1.0214 — and reformulating it (`slice_count << 16` instead of
+/// batch ops; `secure` goes from +14.99 to +21.97 per allocation, perl from
+/// 1.0160 to 1.0214; and reformulating it (`slice_count << 16` instead of
 /// `capacity * block_size`) changed the number by literally nothing, so the
 /// cost is the extra load and the wider comparison, not the arithmetic.
 ///
 /// It was dropped because of what it does NOT buy. Narrowing from segment to
 /// page removes cross-page redirection, but the attack that matters here is
-/// INTRA-page — R-005's relative forgery, redirecting a link to a neighbouring
+/// INTRA-page; R-005's relative forgery, redirecting a link to a neighbouring
 /// block. A page bound is powerless against that. The only defence that covers
 /// it is the `blockmap` liveness map, which is measured at +58 Ir/op and
 /// therefore off by default. Paying 0.5% for a partial narrowing, when the
@@ -213,15 +213,15 @@ unsafe fn blockmap_transition(page: *mut Page, b: *const u8, to_live: bool) {
 ///
 /// Segments are SEGMENT_SIZE-aligned and SEGMENT_SIZE is a power of two, so
 /// `(a ^ b) < SEGMENT_SIZE` IS "same segment" in two ALU ops with no memory
-/// access — cheaper than asking the global segment map (an atomic load) and
+/// access; cheaper than asking the global segment map (an atomic load) and
 /// stronger than it, since the map would accept any segment we own. On a
 /// fixed region the segments stride from the region's base instead
 /// (`crate::REGION_STRIDES`), and the same identity holds of the two OFFSETS
 /// from it.
 ///
 /// Split out of [`block_next`] so the PREDICATE can be tested exhaustively
-/// in-process (`link_tests` below) while the fault PATH — which aborts, and so
-/// needs a child process — is tested separately in `tests/corruption.rs`.
+/// in-process (`link_tests` below) while the fault PATH; which aborts, and so
+/// needs a child process; is tested separately in `tests/corruption.rs`.
 /// Testing an abort end-to-end proves the wiring; it cannot enumerate the
 /// boundary cases, and the boundary is where a bounds check earns its keep.
 ///
@@ -260,7 +260,7 @@ pub unsafe fn block_next(page: *const Page, b: *const Block) -> *mut Block {
             let n = (*b).next;
             #[cfg(feature = "linkcheck")]
             {
-                // NULL TERMINATES the list — it is not a link, and checking it
+                // NULL TERMINATES the list; it is not a link, and checking it
                 // would abort on every list tail. The `secure` arm gets this
                 // for free from its `enc == 0` early return; this arm has no
                 // such return and must say so.
@@ -270,7 +270,7 @@ pub unsafe fn block_next(page: *const Page, b: *const Block) -> *mut Block {
                 // argument) until 2026-09-09: CI builds only the default and
                 // `--all-features`, and `linkcheck` without `secure` is
                 // neither. Found by a feature bisection of the `stress_mt`
-                // flake — 40/40 "failures" that were one rustc error. There
+                // flake; 40/40 "failures" that were one rustc error. There
                 // is now a per-feature clippy step so a combination nobody
                 // runs cannot rot again.
                 if !n.is_null() && !link_is_plausible(n.addr(), b.addr()) {
@@ -288,12 +288,12 @@ pub unsafe fn block_next(page: *const Page, b: *const Block) -> *mut Block {
             let keys = (*page).keys;
             let dec = (enc ^ keys[0]).wrapping_sub(keys[1]);
             // A decoded link must be a block-aligned address inside the SAME
-            // segment as the block carrying it — anything else means the list
+            // segment as the block carrying it; anything else means the list
             // was corrupted (overflow/UAF) and must not be followed.
             //
             // Same-segment is the tight invariant: a page is a slice-span
-            // within ONE 32 MiB segment, so every block of a page — and hence
-            // every link in its free list — shares that segment. Because
+            // within ONE 32 MiB segment, so every block of a page; and hence
+            // every link in its free list; shares that segment. Because
             // segments are SEGMENT_SIZE-aligned and SEGMENT_SIZE is a power of
             // two, `(a ^ b) < SEGMENT_SIZE` IS "same segment", in two ALU ops
             // with no memory access. That is both cheaper than asking the
@@ -301,7 +301,7 @@ pub unsafe fn block_next(page: *const Page, b: *const Block) -> *mut Block {
             // it: the map would accept any segment we own, this accepts only
             // the one the link must be in.
             //
-            // Alignment alone — what this checked originally — stops
+            // Alignment alone; what this checked originally; stops
             // accidental corruption (a stray ASCII overflow fails it 7 times
             // in 8) but barely inconveniences a deliberate attacker, since
             // every target worth steering an allocator at is already
@@ -400,13 +400,13 @@ pub struct Page {
     /// Payload start of this page (`seg + idx * SEGMENT_SLICE_SIZE`), cached so
     /// the refill path never has to recover it from the slot pointer.
     ///
-    /// Recovering it means `page_index` — `(slot - pages_base) / size_of::
-    /// <Page>()`, a division by a non-power-of-two — followed by a multiply
+    /// Recovering it means `page_index`; `(slot - pages_base) / size_of::
+    /// <Page>()`, a division by a non-power-of-two; followed by a multiply
     /// back. That is fine ONCE, at carve, where the slice index is already an
     /// integer (`span_mark`'s `idx`), so this is written there with a shift and
     /// no division. It replaces three `segment_of + page_index + page_area`
-    /// chains on the generic refill path — exactly where batch alloc/free churn
-    /// lives, our one measured loss to mimalloc — with a single load. The
+    /// chains on the generic refill path; exactly where batch alloc/free churn
+    /// lives, our one measured loss to mimalloc; with a single load. The
     /// address is a fixed geometric property of the slot, so it never changes
     /// once set. Null in the empty sentinel, which is never carved from.
     pub area: *mut u8,
@@ -423,7 +423,7 @@ pub struct Page {
     /// byte-scaled reader is a `debug_assert`.
     ///
     /// Bytes therefore bought nothing and cost a division. `size_of::<Page>()`
-    /// is 88 — `8 * 11`, not a power of two — so recovering the slice count
+    /// is 88; `8 * 11`, not a power of two; so recovering the slice count
     /// from bytes is a real `movabs; mul; shr` magic-multiply sequence, which
     /// is what `docs/opps.md` #1 named. In slices the same read is a bare
     /// subtract, and the two loops that WRITE the field drop a multiply each.
@@ -438,14 +438,14 @@ pub struct Page {
     /// segment clears `IN_FULL` on each of its pages (`adopt_segment`) while
     /// another thread can concurrently be in `free()` reading this byte to
     /// route the free. Both readings lead to the same outcome for a remote
-    /// free — so the bug never manifested — but a non-atomic read racing a
+    /// free; so the bug never manifested; but a non-atomic read racing a
     /// non-atomic read-modify-write is undefined behaviour regardless of
     /// whether today's codegen is kind about it, and this crate's own history
     /// (the aarch64 first-execution defects) is what a "benign on x86-TSO"
     /// race looks like right before it stops being benign.
     ///
     /// `Relaxed` is the correct and sufficient ordering: this byte carries no
-    /// happens-before obligation of its own — the segment's `thread_id`
+    /// happens-before obligation of its own; the segment's `thread_id`
     /// Acquire load already orders everything the free path needs.
     ///
     /// **It costs exactly one instruction on the free fast path, measured.**
@@ -457,16 +457,16 @@ pub struct Page {
     /// (~0.4%, kept deliberately): an allocator whose premise is memory
     /// safety does not keep a data race on its hottest path to win 1.7% of a
     /// synthetic microbenchmark. Upstream mimalloc reads these flags
-    /// non-atomically and does not pay the instruction — and has the race.
+    /// non-atomically and does not pay the instruction; and has the race.
     pub flags: AtomicU8,
     /// The un-extended tail AND current free list are known zero.
     pub free_is_zero: bool,
     /// This span's memory was PURGED (decommitted/reset) while free. It must
-    /// be re-committed before reuse — on Windows a decommitted range faults
+    /// be re-committed before reuse; on Windows a decommitted range faults
     /// on touch (Linux MADV_DONTNEED does not, which is exactly why this was
     /// a Windows-only access violation until the recommit landed).
     pub purged: bool,
-    /// Owning heap's tag (`mi_heap_new_ex`) — survives abandonment so
+    /// Owning heap's tag (`mi_heap_new_ex`); survives abandonment so
     /// `mi_abandoned_visit_blocks` can filter (upstream stores it on the page
     /// for the same reason).
     pub heap_tag: i32,
@@ -487,12 +487,12 @@ pub struct Page {
     /// requires the whole header to fit in slice 0, so every byte added here
     /// is multiplied by 512. A first cut also stored the map pointer and the
     /// shift; together with `secure`'s keys that broke the assertion at
-    /// COMPILE time. Both are cheap to derive — the map from `payload`, the
-    /// shift from `block_size.trailing_zeros()` — so they are.
+    /// COMPILE time. Both are cheap to derive; the map from `payload`, the
+    /// shift from `block_size.trailing_zeros()`; so they are.
     #[cfg(feature = "blockmap")]
     pub payload: *mut u8,
     /// `blockmap`: modular inverse of the odd part of `block_size`. This one
-    /// cannot be derived cheaply — the inverse is five multiplies — so it is
+    /// cannot be derived cheaply; the inverse is five multiplies; so it is
     /// the one value worth the space.
     #[cfg(feature = "blockmap")]
     pub bs_inv: usize,
@@ -551,7 +551,7 @@ impl Page {
     /// instead of null.
     ///
     /// This is upstream's `_mi_page_empty` trick. With null in the table, the
-    /// malloc fast path needs TWO tests — "is there a page?" then "did it
+    /// malloc fast path needs TWO tests; "is there a page?" then "did it
     /// yield a block?". Pointing empty slots at a page whose free list is
     /// permanently null collapses both into the second one, because popping
     /// from the sentinel returns null and falls through to the generic path
@@ -595,7 +595,7 @@ impl Page {
 pub struct EmptyPage(Page);
 
 // SAFETY: the sentinel is never written. `page_pop` returns before its first
-// store when `free` is null, and `free` is null permanently — nothing else ever
+// store when `free` is null, and `free` is null permanently; nothing else ever
 // receives this pointer, because a slot holding it is replaced by
 // `update_direct` the moment the bin gains a real page.
 unsafe impl Sync for EmptyPage {}
@@ -705,7 +705,7 @@ pub unsafe fn page_pop(page: *mut Page) -> *mut u8 {
 /// `used`.
 ///
 /// Split out of [`page_push_local`] so the caller can decrement `used` with a
-/// single memory-destination RMW whose flags drive the retire branch — see
+/// single memory-destination RMW whose flags drive the retire branch; see
 /// `alloc::free_inline`. The two halves are independent: the link is three
 /// stores, the decrement is the count.
 ///
@@ -713,7 +713,7 @@ pub unsafe fn page_pop(page: *mut Page) -> *mut u8 {
 /// As [`page_push_local`].
 #[inline(always)]
 pub unsafe fn page_link_local(page: *mut Page, block: *mut Block) {
-    // SAFETY: forwarded contract — `block` belongs to `page` and is dead.
+    // SAFETY: forwarded contract; `block` belongs to `page` and is dead.
     unsafe {
         // Mark free BEFORE linking it in, so a double free is caught before
         // the block is published on a list twice.
@@ -734,8 +734,8 @@ pub const USED_OFFSET: usize = core::mem::offset_of!(Page, used);
 /// Push a block on the owner free list (`mi_free` local path).
 ///
 /// Returns the POST-decrement `used` count, and the caller MUST act on it:
-/// a negative reading (as i32) is a double free — the count was already 0 and
-/// wrapped — and the caller aborts via [`double_free_abort`]; 0 means the page
+/// a negative reading (as i32) is a double free; the count was already 0 and
+/// wrapped; and the caller aborts via [`double_free_abort`]; 0 means the page
 /// just emptied and is a retire candidate. Returning the value instead of
 /// testing it here lets `alloc::free` fold BOTH cold outcomes into one
 /// rarely-taken branch, and `#[must_use]` makes ignoring the double-free
@@ -751,36 +751,36 @@ pub const USED_OFFSET: usize = core::mem::offset_of!(Page, used);
 pub unsafe fn page_push_local(page: *mut Page, block: *mut Block) -> u32 {
     // SAFETY: caller already holds a valid page pointer (see fn contract).
     unsafe { debug_validate_page(page, "page_push_local") };
-    // SAFETY: caller's contract — block belongs to page and is dead; writing
+    // SAFETY: caller's contract; block belongs to page and is dead; writing
     // its first word as the link is the free-list representation.
     unsafe {
         // Mark free BEFORE linking it in, so a double free is caught before
         // the block is published on a list twice.
         // The blockmap transition lives in `page_link_local`; do NOT repeat
         // it here. Flipping the liveness bit twice makes the second flip read
-        // as "already free" and abort as a double free — which is exactly what
+        // as "already free" and abort as a double free; which is exactly what
         // happened when this function was split, and what `tests/abandon_rss`
         // caught.
         page_link_local(page, block);
         let u = (*page).used.wrapping_sub(1);
         (*page).used = u;
         // NOTE (2026-08-20, RE-REFUTED 2026-08-21): this decrement is where
-        // the gap to mimalloc lives on every free-heavy workload — sh6bench
-        // +366M Ir, sh8bench +852M, alloc-test +200M — and it is a safe-Rust
-        // CODEGEN FLOOR, not a fixable structure. mimalloc's free emits `subw $1, used; je` — one
+        // the gap to mimalloc lives on every free-heavy workload; sh6bench
+        // +366M Ir, sh8bench +852M, alloc-test +200M; and it is a safe-Rust
+        // CODEGEN FLOOR, not a fixable structure. mimalloc's free emits `subw $1, used; je`; one
         // memory-destination RMW whose flags feed the retire branch (2
         // instructions). We emit load / dec / store / test / branch (5),
         // because the decremented value must be in memory before the branch
         // (the retire tail re-reads `used`) AND drive the branch, and LLVM
         // will not select `dec [mem]; jle` for that shape. Splitting the push
         // from the decrement and inlining the latter next to the branch was
-        // tried and produced BYTE-IDENTICAL asm — see docs/opps.md #6.
+        // tried and produced BYTE-IDENTICAL asm; see docs/opps.md #6.
         //
         // RE-REFUTED 2026-08-21, harder. opps #6 split the push from the
         // decrement; it never removed the REGISTER dependency, which is the
         // stated reason LLVM declines the fold. So that was tried too: the
         // return value was deleted, the decrement written straight to memory,
-        // and the caller made to re-read the same field — the exact shape
+        // and the caller made to re-read the same field; the exact shape
         // Clang folds for mimalloc. Result on sh6bench, whose allocator count
         // is exact to the unit: **8,005,465,906 before and after**, not one
         // instruction different. The fold is not reachable from safe Rust by
@@ -793,7 +793,7 @@ pub unsafe fn page_push_local(page: *mut Page, block: *mut Block) -> u32 {
 /// A double free was detected on a [`page_push_local`] return value.
 ///
 /// Aborts rather than returning. Continuing would publish the same block on a
-/// free list twice and hand it to two owners — the exact class of bug this
+/// free list twice and hand it to two owners; the exact class of bug this
 /// allocator exists to make impossible. Aborting keeps the damage local and
 /// the failure attributable, and an allocator must not unwind into its C
 /// callers in any case (the release profile is `panic = "abort"` for that
@@ -806,8 +806,8 @@ pub(crate) fn double_free_abort() -> ! {
 
 /// A corrupted free-list link was detected on decode (`secure` builds).
 ///
-/// Aborts, and deliberately says nothing on the way out. The obvious thing —
-/// `assert!` with a message, which is what this path used to do — is wrong
+/// Aborts, and deliberately says nothing on the way out. The obvious thing;
+/// `assert!` with a message, which is what this path used to do; is wrong
 /// twice over for a fault detected INSIDE the allocator: formatting a panic
 /// message can allocate, re-entering the very allocator that just found its
 /// own metadata corrupted, and the unwind would cross `extern "C"` frames on
@@ -821,12 +821,12 @@ pub(crate) fn corrupt_free_list_abort() -> ! {
     crate::abort_with_cause("rusty_alloc::page::corrupt_free_list_abort")
 }
 
-/// Remote (non-owner) free — the loom-modeled protocol.
+/// Remote (non-owner) free; the loom-modeled protocol.
 ///
 /// # Safety
 /// `page` must be a live page NOT owned by the calling thread; `block` a dead
 /// block of this page.
-// NOT `#[inline(never)]`. Outlining this is tempting — inlined, its spin loop
+// NOT `#[inline(never)]`. Outlining this is tempting; inlined, its spin loop
 // is what gives `free_general` an eight-instruction frame that every general
 // free pays. Measured, it is a LOSS: `free_general` −1,495,040 but
 // `remote_free` +1,868,800, net +373,760 on the cross-thread op, because a
@@ -903,7 +903,7 @@ pub unsafe fn remote_free(
                             }
                         }
                         // Release FREEING, preserving whatever the owner did
-                        // to the pointer bits meanwhile — to NORMAL, as
+                        // to the pointer bits meanwhile; to NORMAL, as
                         // upstream does (`mi_tf_set_delayed(.., MI_NO_DELAYED_FREE)`
                         // in `_mi_free_block_mt`), not back to DELAYED.
                         //
@@ -913,7 +913,7 @@ pub unsafe fn remote_free(
                         // scanned. Restoring DELAYED sent EVERY later remote
                         // free to a parked page through this three-CAS route
                         // and the owner through `drain_delayed` +
-                        // `free_local_at` per block — 82 % of the frees on the
+                        // `free_local_at` per block; 82 % of the frees on the
                         // `xthread` op. After NORMAL they are one CAS onto the
                         // page's own list, collected in bulk.
                         //
@@ -986,7 +986,7 @@ pub unsafe fn remote_free(
 /// A callee LLVM can prove diverging is emitted as `call; ud2`, and on
 /// Windows x64 that one `call` pins a frame to the TOP of `free` (SEH unwind
 /// info cannot describe a prologue anywhere else, so shrink-wrapping is off)
-/// — two instructions on every LOCAL free, for a check that only runs on the
+///; two instructions on every LOCAL free, for a check that only runs on the
 /// remote arm. A callee that may return, in tail position, is a `jmp`: the
 /// same shape as `alloc::retire_or_abort`, and the local path stays
 /// byte-identical to the build without the check. `black_box(true)` is what
@@ -1104,7 +1104,7 @@ pub unsafe fn page_set_flag(page: *mut Page, flag: usize) {
 }
 
 /// Collect: swap `local_free` and steal the xthread list (flag preserved)
-/// into `free`. Called on the slow path when `free` is dry — the heartbeat.
+/// into `free`. Called on the slow path when `free` is dry; the heartbeat.
 ///
 /// # Safety
 /// `page` owned by the calling thread.
@@ -1116,12 +1116,12 @@ pub unsafe fn page_collect(page: *mut Page) -> bool {
 /// Collect AND install a new protocol flag in ONE locked read-modify-write.
 ///
 /// The abandon/adopt and teardown walks both used to do
-/// `page_set_flag(p, F); page_collect(p)` — two CAS loops over the SAME atomic
+/// `page_set_flag(p, F); page_collect(p)`; two CAS loops over the SAME atomic
 /// word, on every live page of every segment they touch. The composition of
 /// those two operations is exactly "take the block-list head and set the flag
 /// to F", which is one CAS. `page_set_flag`'s spin-while-`XFLAG_FREEING` is
 /// kept, so a remote free in flight is still waited out before the word is
-/// rewritten — the fused form is atomically at least as strong as the pair it
+/// rewritten; the fused form is atomically at least as strong as the pair it
 /// replaces, because the flag and the steal can no longer be observed apart.
 ///
 /// # Safety
@@ -1160,11 +1160,11 @@ unsafe fn page_collect_impl<const SET_FLAG: bool>(page: *mut Page, flag: usize) 
         }
         // Peek ONCE before entering the exchange loop. A plain collect (no
         // flag to write) has nothing to do when the chain is empty, which is
-        // every collect on a thread that never receives a cross-thread free —
+        // every collect on a thread that never receives a cross-thread free;
         // and `malloc_generic` collects the queue front on every slow-path
         // allocation. Entering the loop to discover that costs the loop's
         // setup as well as the test; this is the test alone, straight-line.
-        // Steal the cross-thread chain, preserving the protocol flag — or,
+        // Steal the cross-thread chain, preserving the protocol flag; or,
         // when SET_FLAG, replacing it in the same CAS.
         let xfree = page_xfree_of(page);
         if !SET_FLAG && (xfree.load(Ordering::Acquire) & !XMASK) == 0 {
@@ -1204,8 +1204,8 @@ unsafe fn page_collect_impl<const SET_FLAG: bool>(page: *mut Page, flag: usize) 
             // keeps the map owner-only and therefore free of atomics: the
             // freeing thread only pushes onto `xthread_free`, and the owner
             // reconciles the map when it drains that list. The cost is a
-            // window — a block freed remotely still reads as live until the
-            // next collect — which is acceptable because the map exists to
+            // window; a block freed remotely still reads as live until the
+            // next collect; which is acceptable because the map exists to
             // catch a forged link landing on a LIVE block, and a
             // recently-freed one reading as live is the conservative
             // direction.
@@ -1218,13 +1218,13 @@ unsafe fn page_collect_impl<const SET_FLAG: bool>(page: *mut Page, flag: usize) 
             // performs, and the walk is BOUNDED by it. A block freed twice
             // from another thread is linked onto `xthread_free` twice, and
             // its second link points back into the chain it is already on:
-            // the chain is CYCLIC, so an unbounded walk here never returns —
+            // the chain is CYCLIC, so an unbounded walk here never returns;
             // the post-walk `n > used` test this used to rely on was
             // unreachable for the very case it named. No legitimate chain is
             // longer than the number of live blocks, so `n > used` inside the
             // walk turns the hang into the same abort the local path gives.
             // `remote_free` refuses the consecutive case at push time; this
-            // catches the interleaved one (A, B, A) — OH-rusty_alloc-11.
+            // catches the interleaved one (A, B, A); OH-rusty_alloc-11.
             //
             // One register compare per drained element, on the heartbeat,
             // not on any per-free path.
@@ -1233,9 +1233,9 @@ unsafe fn page_collect_impl<const SET_FLAG: bool>(page: *mut Page, flag: usize) 
             let mut n = 1u32;
             loop {
                 // NOTE (2026-09-24, REFUTED): calling the may-return
-                // `remote_double_free` here instead — to stop this diverging
+                // `remote_double_free` here instead; to stop this diverging
                 // call pinning an alignment `push` to the top of
-                // `malloc_generic_once`'s frameless medium arm — made it far
+                // `malloc_generic_once`'s frameless medium arm; made it far
                 // WORSE: a call that may return, inside the walk loop, keeps
                 // `tail`/`n`/`page` live across it, and the entry grew a
                 // six-register frame (opscan `huge` +20.00, every op worse).
@@ -1275,11 +1275,11 @@ const EXTEND_SHIFT_BASE: u32 = {
     crate::types::SEGMENT_SLICE_SIZE.trailing_zeros() - 12
 };
 
-/// The fewest blocks one [`page_extend`] links, whatever the block size —
+/// The fewest blocks one [`page_extend`] links, whatever the block size;
 /// upstream's `MI_MIN_EXTEND` (4 outside its secure mode).
 ///
 /// Ours was an implicit 1 (`.max(1)`), a drift from upstream: every class
-/// whose 4 KiB byte bound rounds below four blocks — everything above 1 KiB —
+/// whose 4 KiB byte bound rounds below four blocks; everything above 1 KiB;
 /// was carved one to three blocks per extend, so on perl 8,990 of 10,639
 /// extends linked one block and each was a full generic trip (callgrind, per
 /// instruction). The floor only moves list-linking earlier inside a span
@@ -1307,8 +1307,8 @@ pub unsafe fn page_extend(page: *mut Page, area: *mut u8) {
         // blocks. `reserved` was already reduced in `page_fresh` to leave room
         // for it, so this stays inside the span.
         //
-        // The front would be the better place on security grounds — a forward
-        // overflow would run away from the map instead of into it — but the
+        // The front would be the better place on security grounds; a forward
+        // overflow would run away from the map instead of into it; but the
         // payload start is not ours to move. `page_area` has eight consumers
         // (the interior-pointer adjustment in `alloc::free`, the large-object
         // path, `visit_blocks`, segment reclaim…) and offsetting the payload
@@ -1326,15 +1326,15 @@ pub unsafe fn page_extend(page: *mut Page, area: *mut u8) {
             core::ptr::write_bytes(area.add(reserved * bsize), 0, bitmap_bytes(reserved));
         }
         // Blocks linked per extend. The bound is in BYTES of payload, so a
-        // small class links many blocks and a large one few — mimalloc uses
+        // small class links many blocks and a large one few; mimalloc uses
         // the same shape with a 4 KiB bound ("one OS page seems to work
         // well"). Raising it to 8 KiB halves how often a draining class has to
-        // re-enter the whole slow path — the queue walk, the heartbeat, the
-        // direct-table update — without changing how much memory is touched:
+        // re-enter the whole slow path; the queue walk, the heartbeat, the
+        // direct-table update; without changing how much memory is touched:
         // the page's area is already committed when it is carved, so this
         // moves link-list work earlier, not memory.
         //
-        // REFUTED 2026-08-21 — raising this bound is an INSTRUCTION win and a
+        // REFUTED 2026-08-21; raising this bound is an INSTRUCTION win and a
         // CACHE loss, and the cache side is the one that decides.
         //
         // Doubling to 8 KiB reads −0.16 to −8.39 Ir/op across ten of twelve
@@ -1352,7 +1352,7 @@ pub unsafe fn page_extend(page: *mut Page, area: *mut u8) {
         // 8 KiB buys 25,155 instructions for 457 extra last-level misses. At a
         // few hundred cycles each that is ~114k cycles spent to save perhaps
         // 13k. This repository measures instructions BECAUSE its clock cannot
-        // resolve small effects — not because instructions are the goal — and
+        // resolve small effects; not because instructions are the goal; and
         // the README says so directly: "fewer instructions is not
         // automatically less TIME (cache behaviour and syscalls do not show up
         // here)". A change with a measured cost in the blind spot and an
@@ -1368,7 +1368,7 @@ pub unsafe fn page_extend(page: *mut Page, area: *mut u8) {
         // compile-time per-bin batch table at **+29,457 Ir on cfrac**, and
         // `bins::div_by_block_size` at **+48,605** measured together with the
         // `fresh_page` substitution. The reason is where this function
-        // inlines — heap.rs:497 is `malloc_generic`'s FAST path, taken on
+        // inlines; heap.rs:497 is `malloc_generic`'s FAST path, taken on
         // every slow-path allocation, while the `div` sits on the grow arm
         // that fires on 0.1% of them. Both kept the *computation* and only
         // changed its form, so both moved a live value onto the common path.
@@ -1376,8 +1376,8 @@ pub unsafe fn page_extend(page: *mut Page, area: *mut u8) {
         // This removes the computation instead. `reserved` is
         // `(slice_count * SEGMENT_SLICE_SIZE) / bsize`, so `4096 / bsize` is
         // exactly `reserved / (slice_count * 16)`. Every span that can reach
-        // here is 1 or `MEDIUM_PAGE_SLICES` (= 8) slices — the huge path sets
-        // `reserved = 1` and never extends — so the divisor is a power of two
+        // here is 1 or `MEDIUM_PAGE_SLICES` (= 8) slices; the huge path sets
+        // `reserved = 1` and never extends; so the divisor is a power of two
         // and the bound is a shift of `reserved`, a value the `min` on that
         // same line already holds live. Nothing arrives to replace what
         // leaves, which is why this is the only one of the three that made
@@ -1415,7 +1415,7 @@ pub unsafe fn page_extend(page: *mut Page, area: *mut u8) {
         //
         // Two rewrites of this loop have been measured and both lost. Walking
         // BACKWARDS with a running pointer, to replace `start.add(i * bsize)`'s
-        // multiply, read FLAT — LLVM already strength-reduces the index.
+        // multiply, read FLAT; LLVM already strength-reduces the index.
         // Walking FORWARD, storing `b + bsize` into `b` to drop the carried
         // `head`, read **+0.33 Ir/op** on a shbench-shaped workload: the
         // forward form makes each store depend on the previous address
@@ -1450,7 +1450,7 @@ pub unsafe fn page_all_free(page: *mut Page) -> bool {
 ///
 /// This is the piece most likely to be silently wrong: a division replaced by
 /// a multiply is correct only under a precondition (exact multiples), and a
-/// wrong index writes the wrong bit — which would either miss real
+/// wrong index writes the wrong bit; which would either miss real
 /// double-allocations or abort on legitimate ones. Pinning it against
 /// `bin_size` for the whole bin range, at every block offset, is cheap and
 /// leaves nothing to trust.
@@ -1484,11 +1484,11 @@ mod blockmap_index_tests {
     }
 
     /// An interior pointer must map to the CONTAINING block or to something
-    /// the capacity bound rejects — never to a different, plausible block.
+    /// the capacity bound rejects; never to a different, plausible block.
     ///
     /// That middle outcome is the dangerous one: attributing liveness to the
     /// wrong block would both miss real double-allocations and abort on
-    /// legitimate ones. The two safe outcomes are fine for opposite reasons —
+    /// legitimate ones. The two safe outcomes are fine for opposite reasons;
     /// the containing index is the RIGHT answer for a liveness map, and a
     /// garbage index fails `idx < capacity`.
     #[test]
@@ -1515,7 +1515,7 @@ mod blockmap_index_tests {
                 } else {
                     panic!(
                         "bin {bin} (block_size {bs}) offset {off}: interior pointer mapped to \
-                         index {got} — neither the containing block ({base}) nor out of range"
+                         index {got}; neither the containing block ({base}) nor out of range"
                     );
                 }
             }
@@ -1546,7 +1546,7 @@ mod layout_tests {
     }
 
     /// The asm writes a DWORD. If `used` ever stops being a `u32` this stops
-    /// compiling, which is the earliest possible place to catch it — a
+    /// compiling, which is the earliest possible place to catch it; a
     /// narrower field would leave the high bytes of a neighbour decremented,
     /// a wider one would tear the count.
     const _WIDTH_CHECK: fn(&Page) -> u32 = |p| p.used;
@@ -1567,7 +1567,7 @@ mod link_tests {
     /// Derived rather than the literal 1 MiB it used to be: the predicate
     /// under test is scoped to `SEGMENT_SIZE`, so a fixed offset silently
     /// stops testing the inside of the segment the moment that constant
-    /// moves — under the small profile (P2, `docs/plans/small-metal.md`) a
+    /// moves; under the small profile (P2, `docs/plans/small-metal.md`) a
     /// 64 KiB segment does not contain a 1 MiB offset at all, and three of
     /// these assertions inverted. `/8` keeps the +-4096 probes below inside
     /// the segment at every geometry this crate builds.
@@ -1597,8 +1597,8 @@ mod link_tests {
     }
 
     /// A deliberate attacker picks an ALIGNED target, because every address
-    /// worth steering an allocator at — GOT entries, vtables, function
-    /// pointers, saved return addresses — already is one. Alignment alone
+    /// worth steering an allocator at; GOT entries, vtables, function
+    /// pointers, saved return addresses; already is one. Alignment alone
     /// filters accidents, not adversaries; the segment bound is what puts
     /// those targets out of reach.
     #[test]
@@ -1633,8 +1633,8 @@ mod link_tests {
     }
 
     /// What this bound deliberately does NOT stop, pinned so nobody mistakes
-    /// its scope: a target in the SAME segment — including the neighbouring
-    /// block, which is exactly R-005's relative forgery — passes.
+    /// its scope: a target in the SAME segment; including the neighbouring
+    /// block, which is exactly R-005's relative forgery; passes.
     ///
     /// A page-scoped bound was built and measured for this and cost +5 Ir/op
     /// while still not closing the intra-PAGE case; the only thing that does
@@ -1645,7 +1645,7 @@ mod link_tests {
     fn does_not_stop_intra_segment_redirection() {
         assert!(
             link_is_plausible(B + 16, B),
-            "the neighbouring block is reachable by design — see R-005"
+            "the neighbouring block is reachable by design; see R-005"
         );
         assert!(
             link_is_plausible(B + OFF, B),

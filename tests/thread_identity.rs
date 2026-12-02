@@ -3,21 +3,21 @@
 //! or the remote one. Two invariants therefore have to hold on every target,
 //! and they are memory-safety invariants, not optimisations:
 //!
-//!   1. **Stable** — one live thread observes one value for its whole life.
+//!   1. **Stable**; one live thread observes one value for its whole life.
 //!      A drifting id makes a thread stop recognising its own segments.
-//!   2. **Unique** — no two LIVE threads share a value. A collision lets one
+//!   2. **Unique**; no two LIVE threads share a value. A collision lets one
 //!      thread free into another's segment through the owner path, racing
 //!      non-atomic page state.
 //!
 //! Both were violated on aarch64-apple-darwin, because Darwin does not follow
 //! the standard AArch64 ABI: the thread pointer is in `tpidrro_el0`, while
-//! `tpidr_el0` — which every other AArch64 target correctly uses — holds the
+//! `tpidr_el0`; which every other AArch64 target correctly uses; holds the
 //! CPU/cluster id there. Measured on macOS 26 / M-series before the fix:
 //! `tpidr_el0` took 5 distinct values within ONE thread over 3M reads, and 8
 //! live threads produced only 5 distinct values between them.
 //!
-//! These assertions are counts and equalities — deterministic, no timing, no
-//! noise floor — so they are a real gate on any target, including CI.
+//! These assertions are counts and equalities; deterministic, no timing, no
+//! noise floor; so they are a real gate on any target, including CI.
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, Barrier};
@@ -29,7 +29,7 @@ use rusty_alloc::init::thread_id;
 const READS: usize = 2_000_000;
 
 // The three tests here verify HARDWARE register reads (fs:0 / gs:0x30 /
-// tpidrro_el0), and those asm paths are `cfg(not(miri))` — under Miri they
+// tpidrro_el0), and those asm paths are `cfg(not(miri))`; under Miri they
 // exercise only the `thread_local!` fallback, at 2M interpreted iterations
 // each (tens of minutes) proving nothing the other suites don't. Like
 // `double_free.rs`, the tests declare their Miri-incompatibility themselves
@@ -46,7 +46,7 @@ fn thread_id_is_stable_within_a_thread() {
         distinct.len(),
         1,
         "thread_id() drifted within one thread: saw {distinct:?} (first read {first:#x}). \
-         On Apple Silicon this is the tpidr_el0-vs-tpidrro_el0 bug — the low 3 bits of \
+         On Apple Silicon this is the tpidr_el0-vs-tpidrro_el0 bug; the low 3 bits of \
          tpidrro_el0 are the CPU number and must be masked."
     );
 }
@@ -59,7 +59,7 @@ fn thread_id_is_stable_within_a_thread() {
 )]
 fn thread_id_is_unique_across_live_threads() {
     const THREADS: usize = 16;
-    // A barrier keeps every thread ALIVE simultaneously — ids may legitimately
+    // A barrier keeps every thread ALIVE simultaneously; ids may legitimately
     // be recycled after a thread dies, so overlapping lifetimes is what makes
     // this a real uniqueness test.
     let barrier = Arc::new(Barrier::new(THREADS));
@@ -87,7 +87,7 @@ fn thread_id_is_unique_across_live_threads() {
         unique.len(),
         THREADS,
         "thread_id() COLLIDED across live threads: {THREADS} threads produced only {} distinct \
-         ids ({ids:#x?}). Distinct live threads sharing an owner id is a heap-corruption bug — \
+         ids ({ids:#x?}). Distinct live threads sharing an owner id is a heap-corruption bug; \
          the local free path assumes exclusive ownership.",
         unique.len()
     );

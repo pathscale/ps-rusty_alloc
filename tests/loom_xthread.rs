@@ -1,24 +1,24 @@
 //! G3: loom model of the cross-thread-free / delayed-free / abandonment
-//! protocol — written BEFORE the implementation (plan §8 M4) and kept as its
+//! protocol; written BEFORE the implementation (plan §8 M4) and kept as its
 //! specification. Models the PROTOCOL (one page word + one heap list + the
 //! abandon sequence), not the allocator.
 //!
 //! The page's `xthread` word packs a block-list head pointer with a 2-bit flag:
 //! - `NORMAL`  (0): remote frees push onto the page's own list.
 //! - `DELAYED` (1): page is invisible to the owner's scan (full queue / large
-//!   span) — remote frees must instead nudge the OWNER's delayed list so the
+//!   span); remote frees must instead nudge the OWNER's delayed list so the
 //!   heartbeat sees them.
-//! - `FREEING` (2): transient — a remote is dereferencing the heap pointer
+//! - `FREEING` (2): transient; a remote is dereferencing the heap pointer
 //!   RIGHT NOW. Other delayed pushes spin; the abandoner MUST wait this out
 //!   before tearing the heap down (this is the use-after-free the state
 //!   exists to prevent).
-//! - `NEVER`   (3): page abandoned, no owning heap — remote frees go on the
+//! - `NEVER`   (3): page abandoned, no owning heap; remote frees go on the
 //!   page's own list; the adopter collects them.
 //!
 //! Run: RUSTFLAGS="--cfg loom" cargo test --test loom_xthread --release
 //!
 //! Blocks are modeled as small integers; "losing" one means the protocol lost
-//! memory, pushing after heap death means use-after-free — both assert.
+//! memory, pushing after heap death means use-after-free; both assert.
 
 #![cfg(loom)]
 
@@ -35,11 +35,11 @@ const NEVER: usize = 3;
 /// Blocks are ids shifted past the flag bits; 0 = empty list. A real block's
 /// `next` is intrusive; the model keeps a tiny id→next table instead.
 struct Model {
-    /// Page word: (head_id << 8) | flag — id-encoding stands in for pointers.
+    /// Page word: (head_id << 8) | flag; id-encoding stands in for pointers.
     xthread: AtomicUsize,
     /// The owning heap's delayed list head (id-encoded, no flags).
     heap_delayed: AtomicUsize,
-    /// Heap storage validity — false after the abandoner "frees" it.
+    /// Heap storage validity; false after the abandoner "frees" it.
     heap_alive: AtomicBool,
     /// next[] table standing in for intrusive block links (ids 1..=N).
     next: [AtomicUsize; 8],
@@ -73,7 +73,7 @@ impl Model {
                         .is_ok()
                     {
                         // THE invariant: while we hold FREEING the heap must
-                        // be alive — the abandoner is required to spin us out.
+                        // be alive; the abandoner is required to spin us out.
                         assert!(
                             self.heap_alive.load(Ordering::Acquire),
                             "UAF: delayed push into a dead heap"
@@ -95,7 +95,7 @@ impl Model {
                         // MI_NO_DELAYED_FREE): the delayed entry just pushed
                         // is what makes the owner un-park the page, and later
                         // remotes then push onto the page list. Re-read and
-                        // preserve the pointer bits — the owner may collect.
+                        // preserve the pointer bits; the owner may collect.
                         loop {
                             let y = self.xthread.load(Ordering::Acquire);
                             if self
@@ -190,7 +190,7 @@ impl Model {
     }
 }
 
-/// ONE remote races a delayed push against the abandoner — the minimal model
+/// ONE remote races a delayed push against the abandoner; the minimal model
 /// of the use-after-free the FREEING state exists to prevent. Small enough to
 /// explore exhaustively (no preemption bound, no branch budget, no mutual
 /// spins to trip loom's livelock heuristic). Multi-pusher list races are
@@ -220,7 +220,7 @@ fn delayed_push_vs_abandon() {
 }
 
 /// Extended soak (set LOOM_EXTENDED=1): two remotes vs the abandoner under a
-/// preemption bound — the wide-space variant. No CI workflow runs it (none of
+/// preemption bound; the wide-space variant. No CI workflow runs it (none of
 /// `.github/workflows` mentions loom); it is run by hand, for ~45 minutes.
 #[test]
 fn delayed_push_vs_abandon_two_remotes_extended() {
@@ -300,7 +300,7 @@ fn normal_push_vs_collect() {
 }
 
 /// Owner park/unpark (NORMAL↔DELAYED) races a remote free; the block must end
-/// up either on the page list or in the delayed list — never dropped.
+/// up either on the page list or in the delayed list; never dropped.
 #[test]
 fn park_unpark_vs_remote() {
     loom::model(|| {

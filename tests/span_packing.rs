@@ -4,7 +4,7 @@
 //! whose slice counts sum within `USABLE_SLICES` must come from ONE segment.
 //!
 //! Before the routing fix, the 20 MiB allocation below took a dedicated huge
-//! segment (32 MiB for 20 — the report's 60 % row) and the smaller blocks
+//! segment (32 MiB for 20; the report's 60 % row) and the smaller blocks
 //! lived elsewhere: two reservations minimum. These tests are the structural
 //! half of the gate; the byte-accounting half is the wasm waste probe
 //! (`ra_hold` / `ra_hold_mix` in `rusty_alloc-wasm`, driven by
@@ -43,7 +43,7 @@ fn assert_share_one_segment(sizes: &[usize]) {
     for (i, &b) in bases.iter().enumerate() {
         assert_eq!(
             b, bases[0],
-            "block {i} ({} bytes) landed in a different segment — span routing \
+            "block {i} ({} bytes) landed in a different segment; span routing \
              regressed to dedicated reservations (the segment tax)",
             sizes[i]
         );
@@ -58,7 +58,7 @@ fn assert_share_one_segment(sizes: &[usize]) {
     }
 }
 
-/// The report's 60 % row: 20 MiB (320 slices) now shares its segment —
+/// The report's 60 % row: 20 MiB (320 slices) now shares its segment;
 /// 8 MiB (128 slices) and ~3.9 MiB (62 slices) fit in the tail (510 ≤ 511).
 // Pinned to the SHIPPED 32 MiB geometry: these reproduce named rows of the
 // segment-tax field report (its 60 % row, its 27 % row, its 16 MiB face), and
@@ -96,7 +96,7 @@ fn detector_tensor_span_shares_its_segment() {
 
 /// Face B of the report, honestly stated: a 16 MiB-exact block can never
 /// pair with ITSELF (2 x 256 slices > 511 usable), but its 255-slice tail is
-/// live real estate — a 15 MiB block (240 slices) shares the segment. This
+/// live real estate; a 15 MiB block (240 slices) shares the segment. This
 /// held before the routing change too; the test pins it against regression.
 // Pinned to the SHIPPED 32 MiB geometry: these reproduce named rows of the
 // segment-tax field report (its 60 % row, its 27 % row, its 16 MiB face), and
@@ -140,7 +140,7 @@ fn maximum_span_fills_one_segment_exactly() {
     }
 }
 
-/// One past the boundary must still work (dedicated huge segment) — the
+/// One past the boundary must still work (dedicated huge segment); the
 /// routing cliff exists, but nothing falls off it.
 #[test]
 fn one_past_the_boundary_is_huge_and_correct() {

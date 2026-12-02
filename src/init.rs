@@ -2,15 +2,15 @@
 //! of `arena-abandon.c`).
 //!
 //! Every thread gets a lazily-created [`HeapBox`] (one OS page from the prim
-//! layer — never from the allocator itself, so bootstrap can't recurse). The
+//! layer; never from the allocator itself, so bootstrap can't recurse). The
 //! fast path reaches it through a const-init `thread_local!` `Cell` pointer,
-//! which the R1 spike measured at atomic-load parity (0.3 ns) — no dtor is
+//! which the R1 spike measured at atomic-load parity (0.3 ns); no dtor is
 //! registered on that key (Cell is !Drop), so accessing it never allocates.
 //!
 //! Thread EXIT runs through the prim TLS destructor (`FlsAlloc` /
 //! `pthread_key_create`, built in M1 for exactly this): drain delayed frees,
 //! retire what died, transition every surviving page to `NEVER` (spinning out
-//! in-flight `FREEING` remotes — the loom-modeled teardown order), zero the
+//! in-flight `FREEING` remotes; the loom-modeled teardown order), zero the
 //! segments' thread id, and publish them on the global abandoned list. Any
 //! other thread's allocation slow path adopts them later.
 
@@ -27,8 +27,8 @@ use crate::segment::{self, Segment};
 use crate::{os, prim};
 
 /// A heap plus the cross-thread fields remote threads may touch. Remote
-/// threads only ever dereference `delayed` (via page `xheap` addresses) —
-/// never the heap itself — which is what makes `&mut` on the inner heap sound.
+/// threads only ever dereference `delayed` (via page `xheap` addresses);
+/// never the heap itself; which is what makes `&mut` on the inner heap sound.
 #[repr(C)]
 pub struct HeapBox {
     /// Cross-thread delayed-free list (remote-reachable). MUST stay the first
@@ -50,7 +50,7 @@ pub struct HeapBox {
     /// every platform. On aarch64-apple-darwin it is observably wrong:
     /// `my_subproc()` reads back 0 inside `thread_done`, so a tagged thread's
     /// segments landed in the MAIN subprocess and `mi_subproc_*` isolation was
-    /// silently lost — the abandon fired correctly, only its destination was
+    /// silently lost; the abandon fired correctly, only its destination was
     /// wrong. The heap box is our own mapping and is alive for the whole of
     /// teardown (it is the value passed *to* the destructor), so reading the tag
     /// from here is correct on every target instead of accidentally correct on
@@ -80,14 +80,14 @@ pub struct EmptyHeapBox(HeapBox);
 // SAFETY: the sentinel is never written and never escapes to remote threads:
 // no page ever stores its `delayed` address in `xheap` (pages are re-homed
 // only by REAL heaps), its `owner_tid` of 0 matches no live thread, and every
-// reader goes through raw-pointer READS — `heap_box_fast` documents that no
+// reader goes through raw-pointer READS; `heap_box_fast` documents that no
 // `&mut` may ever be formed to it. It exists purely so the malloc fast path
 // has a valid heap to read before this thread has created one.
 unsafe impl Sync for EmptyHeapBox {}
 
 /// The "no heap yet" sentinel: every `direct` slot holds the empty PAGE
 /// sentinel, so a fresh thread's first malloc falls through to the generic
-/// path — which detects this box and performs the real thread init — without
+/// path; which detects this box and performs the real thread init; without
 /// the fast path ever testing for it. This is upstream's `_mi_heap_empty`
 /// trick, and the exact design our own [`crate::page::EMPTY_PAGE`] already
 /// uses one level down: replace a null-test on the hot path with a sentinel
@@ -98,7 +98,7 @@ unsafe impl Sync for EmptyHeapBox {}
 /// the cdylib's export table.
 ///
 /// **In flash on a one-region target.** The sentinel is read and never
-/// written — `heap_box_fast` documents that contract, the fast path only
+/// written; `heap_box_fast` documents that contract, the fast path only
 /// writes after a non-null pop and every `direct` slot here points at the
 /// empty page whose free list is null, and no page ever carries its address
 /// in `xheap`. Its type has interior mutability (a `DelayedList`, an
@@ -108,7 +108,7 @@ unsafe impl Sync for EmptyHeapBox {}
 /// ESP32-S3 after 2.0.2 and RAM the linker takes from the stack. Placing it
 /// in `.rodata.*` keeps the flash copy and drops the RAM one. Any write
 /// would fault loudly against the flash cache, which is the right way for
-/// the contract to fail. Bare metal only — a hosted target may need to
+/// the contract to fail. Bare metal only; a hosted target may need to
 /// relocate the pointers inside it at load, and has RAM to spare.
 #[cfg_attr(
     all(
@@ -151,7 +151,7 @@ pub unsafe fn box_of_xheap(xheap: usize) -> *mut HeapBox {
 }
 
 // Global registry of live heap boxes: keeps every heap (and through it every
-// segment) reachable-from-static — the process-wide stats walk of M7, and
+// segment) reachable-from-static; the process-wide stats walk of M7, and
 // what makes miri's reachability-based leak check reflect reality (an
 // allocator's arenas at process exit are cached state, not leaks).
 static HEAPS_LOCK: AtomicBool = AtomicBool::new(false);
@@ -241,7 +241,7 @@ fn take_heap_owned_by(tid: usize) -> *mut HeapBox {
 ///
 /// On x86-64 Linux this is a RAW ELF TLS symbol reached with the
 /// **initial-exec** model rather than `thread_local!`'s general-dynamic. That
-/// was the last `__tls_get_addr` call on the malloc fast path — 7.3 M
+/// was the last `__tls_get_addr` call on the malloc fast path; 7.3 M
 /// instructions on perl, a third of everything still separating us from
 /// mimalloc after the M10b free-path bricks. Stable Rust has no
 /// `-Z tls-model`, so the symbol is declared in `global_asm!` and the linker
@@ -251,7 +251,7 @@ fn take_heap_owned_by(tid: usize) -> *mut HeapBox {
 /// storage IS the thread's own TLS block. Every thread gets a fresh block
 /// initialised from the `.tdata` template (the empty-heap sentinel) when it
 /// is created, so a recycled TCB cannot hand a new thread a dead thread's
-/// heap — the staleness
+/// heap; the staleness
 /// question that made the keyed-cache design a P0 risk simply does not arise
 /// here. What initial-exec costs instead is a LOAD-TIME constraint: it needs a
 /// slot in the static TLS block, so a `dlopen` long after startup could fail
@@ -265,7 +265,7 @@ mod heap_tls {
     // An 8-byte thread-local slot. `.tdata` (not `.tbss`): the slot is
     // INITIALISED to the empty-heap sentinel, so every new thread reads a
     // valid heap pointer from its very first malloc and the fast path needs
-    // no "not yet created" test at all — the sentinel's empty direct table
+    // no "not yet created" test at all; the sentinel's empty direct table
     // routes the first allocation to the generic path, which performs the
     // real init there (upstream's `_mi_heap_empty` design). The loader
     // relocates the `.quad` in the TLS template once at load time; every
@@ -293,7 +293,7 @@ mod heap_tls {
         let off: usize;
         // SAFETY: reads the GOT entry the dynamic linker relocated at load
         // time, before any of our code can run, and never writes. It is
-        // constant for the life of the process, hence `pure` + `readonly` —
+        // constant for the life of the process, hence `pure` + `readonly`;
         // that is what lets LLVM hoist and CSE the address computation
         // instead of treating the block as an optimisation barrier.
         unsafe {
@@ -311,11 +311,11 @@ mod heap_tls {
 
     /// Read this thread's heap pointer in TWO instructions.
     ///
-    /// The obvious form — `slot().read()` — costs FOUR: load the offset from
+    /// The obvious form; `slot().read()`; costs FOUR: load the offset from
     /// the GOT, read the thread pointer from `fs:0`, add them, dereference.
     /// But x86 performs that addition IN THE ADDRESSING MODE: `fs:[reg]` is a
     /// segment-relative load, so the explicit `fs:0` read and the add both
-    /// disappear. Measured at 4.00 Ir per malloc before this change — a
+    /// disappear. Measured at 4.00 Ir per malloc before this change; a
     /// quarter of our entire malloc-side deficit spent just locating the heap.
     #[inline(always)]
     pub fn get() -> *mut HeapBox {
@@ -337,7 +337,7 @@ mod heap_tls {
 
     #[inline(always)]
     pub fn set(hb: *mut HeapBox) {
-        // SAFETY: as `get` — the slot is owned exclusively by this thread.
+        // SAFETY: as `get`; the slot is owned exclusively by this thread.
         unsafe { slot().write(hb) }
     }
 }
@@ -395,19 +395,19 @@ ra_thread_local! {
     /// Cached OS thread id. `free` needs the calling thread's id on EVERY
     /// call to route local-vs-remote; the raw `prim::thread_id()` is a libc
     /// call (`pthread_self` through the PLT from a cdylib) measured at
-    /// 1.41 ns vs 0.25 ns for this cache — ~18-20% of a whole malloc+free
+    /// 1.41 ns vs 0.25 ns for this cache; ~18-20% of a whole malloc+free
     /// pair (M9 probe, both platforms). 0 = not yet cached; no real thread id
     /// is 0 on either platform.
     static TID: Cell<usize> = const { Cell::new(0) };
 }
 
-/// The calling thread's id — read STRAIGHT FROM THE THREAD-POINTER REGISTER
+/// The calling thread's id; read STRAIGHT FROM THE THREAD-POINTER REGISTER
 /// where the target allows it.
 ///
 /// Why this and not `thread_local!`: the shipping artifact is a **cdylib**
 /// (LD_PRELOAD). Rust's `thread_local!` in a shared library compiles to the
 /// general-dynamic TLS model, so every access is a CALL into `ld.so`'s
-/// `__tls_get_addr` — the per-function instruction profile put that call at
+/// `__tls_get_addr`; the per-function instruction profile put that call at
 /// 12.97 M Ir, 1.96% of a whole lua run, comparable to our entire `free`.
 /// (The earlier ns-level probe missed it because it measured TLS inside an
 /// EXECUTABLE, where the model is local-exec: a register offset, no call.
@@ -415,7 +415,7 @@ ra_thread_local! {
 ///
 /// A ceiling probe with `-Z tls-model=initial-exec` valued removing those
 /// calls at 2.00% of our instructions and 33% of the gap to mimalloc; this
-/// gets the same effect on stable, for the id, with no linker involvement —
+/// gets the same effect on stable, for the id, with no linker involvement;
 /// the thread pointer is one register read. It is exactly what mimalloc's
 /// `_mi_thread_id()` does.
 ///
@@ -440,7 +440,7 @@ pub fn thread_id() -> usize {
     #[cfg(all(target_arch = "x86_64", target_os = "windows", not(miri)))]
     {
         let teb: usize;
-        // SAFETY: gs:0x30 is the TEB self-pointer on x86-64 Windows —
+        // SAFETY: gs:0x30 is the TEB self-pointer on x86-64 Windows;
         // present in every thread, unique, read-only here.
         unsafe {
             core::arch::asm!("mov {}, gs:0x30", out(reg) teb,
@@ -468,26 +468,26 @@ pub fn thread_id() -> usize {
         //
         // DARWIN IS NOT THE STANDARD AArch64 ABI. Apple puts the thread pointer
         // in tpidrRO_el0 and uses tpidr_el0 for the CPU/cluster id. Reading
-        // tpidr_el0 here — as every other AArch64 target correctly does — was a
+        // tpidr_el0 here; as every other AArch64 target correctly does; was a
         // memory-safety bug, measured on macOS 26 / M-series:
         //
         //   * tpidr_el0 returns small values (0x1002, 0x2005, …), not pointers;
         //   * it CHANGES under a single thread as that thread migrates between
         //     cores (5 distinct values over 3M reads on the main thread);
-        //   * and 8 live threads produced only 5 distinct values — DIFFERENT
+        //   * and 8 live threads produced only 5 distinct values; DIFFERENT
         //     THREADS COLLIDED.
         //
         // thread_id() is the allocator's ownership identity: `segment.thread_id`
         // decides whether a free takes the local (unsynchronised) path or the
         // remote one. Colliding ids let one thread free into another thread's
-        // segment through the owner path, racing non-atomic page state — heap
+        // segment through the owner path, racing non-atomic page state; heap
         // corruption, not merely a lost optimisation. A drifting id separately
         // makes a thread stop recognising its own segments.
         //
         // tpidrro_el0 is the real thread pointer: stable within a thread and
         // unique across live threads (it is `pthread_self() + 0xe0`). Apple
         // documents the LOW 3 BITS as the current CPU number, so they must be
-        // masked off — that is precisely the drift observed above.
+        // masked off; that is precisely the drift observed above.
         unsafe {
             core::arch::asm!("mrs {}, tpidrro_el0", out(reg) tp,
                              options(nostack, preserves_flags, readonly));
@@ -525,7 +525,7 @@ fn init_tid() -> usize {
 /// Snapshot-visit every registered heap (stats aggregation). The visitor
 /// receives a COPY of the heap's counters.
 ///
-/// **This read is racy by design and `volatile` does not make it less so** —
+/// **This read is racy by design and `volatile` does not make it less so**;
 /// clippy's `volatile_composites` is right to flag it, and the lint is
 /// allowed HERE rather than workspace-wide so the reasoning stays attached to
 /// the one site that does it. `read_volatile` on a composite gives no
@@ -533,7 +533,7 @@ fn init_tid() -> usize {
 /// counters can yield a snapshot whose fields disagree with each other. That
 /// is accepted: these are `#[cfg(debug_assertions)]` diagnostic counters
 /// (upstream's `MI_STAT` rule), nothing branches on them, and the alternative
-/// — taking `&` to a struct another thread is writing — would be UB rather
+///; taking `&` to a struct another thread is writing; would be UB rather
 /// than merely imprecise. The real fix is making the counters atomics, which
 /// is the tracked follow-up (R-005 in the hardening audit).
 #[allow(
@@ -763,7 +763,7 @@ pub(crate) fn debug_locked(f: &mut dyn FnMut(*mut HeapBox)) {
 }
 
 /// Get (or create) the calling thread's heap box. NULL when creation fails
-/// (memory exhaustion) — callers translate that into their own failure value
+/// (memory exhaustion); callers translate that into their own failure value
 /// (a null allocation, a no-op collect); the TLS slot keeps the sentinel so a
 /// later call retries.
 #[inline]
@@ -776,7 +776,7 @@ pub fn heap_box() -> *mut HeapBox {
     }
 }
 
-/// This thread's heap box WITHOUT the created-yet test — may return the
+/// This thread's heap box WITHOUT the created-yet test; may return the
 /// shared empty sentinel. For the malloc fast path only.
 ///
 /// # Safety (for callers)
@@ -804,7 +804,7 @@ pub fn ensure_heap(hb: *mut HeapBox) -> *mut HeapBox {
 /// `mi_heap_new*`). Registered in the global registry; NOT installed in TLS.
 ///
 /// Returns NULL when the OS refuses the mapping (memory exhaustion). This
-/// used to `expect()` — which, under the release profile's `panic = "abort"`,
+/// used to `expect()`; which, under the release profile's `panic = "abort"`,
 /// turned OOM into a process abort on a path reachable from any fresh
 /// thread's first `malloc`. The malloc contract on OOM is a null return, and
 /// upstream returns NULL from `mi_heap_new` for the same reason (H-18/R-003
@@ -826,7 +826,7 @@ fn create_heap_uninstalled(tag: i32, allow_destroy: bool, arena_id: i32) -> *mut
     let size = core::mem::size_of::<HeapBox>();
     // On a one-region target the FIRST descriptor is a static of the fixed
     // backend's, so that a firmware's region is whole segments and needs no
-    // page carved out of it — the page is what made an aligned container of
+    // page carved out of it; the page is what made an aligned container of
     // the region pad itself out to the next segment
     // (`docs/plans/finished/region-alignment-bug.md` §7). Every later heap,
     // and every heap on a hosted target, takes a page as before.
@@ -867,7 +867,7 @@ fn create_heap_uninstalled(tag: i32, allow_destroy: bool, arena_id: i32) -> *mut
                 heap: UnsafeCell::new(if crate::ONE_REGION {
                     // SAFETY (within the enclosing block): a raw,
                     // non-overlapping read of the never-written sentinel's
-                    // heap — the only access `heap_box_fast`'s contract
+                    // heap; the only access `heap_box_fast`'s contract
                     // permits, and `Heap` owns nothing that a bitwise copy
                     // could double-free.
                     ptr::read((*empty_heap_box_ptr()).heap.get())
@@ -913,7 +913,7 @@ fn create_heap_uninstalled(tag: i32, allow_destroy: bool, arena_id: i32) -> *mut
 fn init_thread_heap() -> *mut HeapBox {
     let hb = create_heap_uninstalled(0, false, -1);
     if hb.is_null() {
-        // OOM: install nothing — the TLS slot keeps the sentinel, so the
+        // OOM: install nothing; the TLS slot keeps the sentinel, so the
         // NEXT allocation retries creation instead of dereferencing null.
         return ptr::null_mut();
     }
@@ -931,7 +931,7 @@ fn init_thread_heap() -> *mut HeapBox {
 }
 
 ra_thread_local! {
-    /// The thread's original (backing) heap — what `mi_heap_get_backing`
+    /// The thread's original (backing) heap; what `mi_heap_get_backing`
     /// returns regardless of `mi_heap_set_default` swaps.
     static BACKING_PTR: Cell<*mut HeapBox> = const { Cell::new(ptr::null_mut()) };
 }
@@ -980,7 +980,7 @@ fn done_slot() -> prim::TlsSlot {
         // A panic here would be wrong twice over. An allocator must not unwind
         // into its C callers (which is why the release profile is
         // panic=abort), AND the winner of this race is the only thread that
-        // ever publishes RAW — so unwinding past the store below would strand
+        // ever publishes RAW; so unwinding past the store below would strand
         // every other thread in the spin loop FOREVER, turning a rare
         // resource failure into a silent process-wide hang. Fail loudly and
         // deterministically instead, identically in debug and release.
@@ -1036,7 +1036,7 @@ pub unsafe fn thread_done(hb: *mut HeapBox) {
     // SAFETY: per contract we are the owner and this runs exactly once;
     // sequencing per the model.
     unsafe { thread_done_one(hb) };
-    // Back to the SENTINEL, not null — the slot is never null, so a
+    // Back to the SENTINEL, not null; the slot is never null, so a
     // post-teardown malloc re-enters the generic path and re-initialises.
     heap_tls::set(empty_heap_box_ptr());
     // First-class heaps this thread created are not stored in `done_slot`
@@ -1069,7 +1069,7 @@ unsafe fn thread_done_one(hb: *mut HeapBox) {
     unsafe {
         // Read the subprocess tag from the BOX, not from `my_subproc()`. We are
         // inside a platform TLS destructor and Rust's `thread_local!` storage
-        // may already be torn down — on aarch64-apple-darwin it reads back 0,
+        // may already be torn down; on aarch64-apple-darwin it reads back 0,
         // which silently dropped every tagged thread's segments into the main
         // subprocess. Clamped because a corrupt tag must not index out of
         // bounds on the teardown path.
@@ -1077,7 +1077,7 @@ unsafe fn thread_done_one(hb: *mut HeapBox) {
         let h = &mut *(*hb).heap.get();
         // Retire everything that is already dead (also drains delayed once).
         // TEARDOWN variant: must NOT adopt orphans into a heap we are about to
-        // destroy — that was the 0.3.1 segfault.
+        // destroy; that was the 0.3.1 segfault.
         h.collect_for_teardown();
         // Walk remaining segments: transition pages to NEVER, disown, publish.
         let mut seg = h.segments;
@@ -1104,7 +1104,7 @@ unsafe fn thread_done_one(hb: *mut HeapBox) {
                 idx += len;
                 // `wrapping_add`, not `add`: the pointer is only ever
                 // DEREFERENCED while `idx < end` holds, which the span-partition
-                // invariant makes in-bounds — but the final advance of the loop
+                // invariant makes in-bounds; but the final advance of the loop
                 // computes a pointer that may be one past the carved region, and
                 // forming that with `add` would be UB even unread.
                 slot = slot.wrapping_add(len);
@@ -1138,7 +1138,7 @@ unsafe fn thread_done_one(hb: *mut HeapBox) {
             hseg = next;
         }
         // Post-NEVER drain: blocks a FREEING remote landed while we walked.
-        // Their pages are abandoned now, so free_local would be wrong — but
+        // Their pages are abandoned now, so free_local would be wrong; but
         // these blocks belong to pages we JUST abandoned; push them back on
         // their pages' own lists (flag NEVER routes them there).
         let mut b = (*hb).delayed.head.swap(0, Ordering::AcqRel) as *mut crate::page::Block;
@@ -1234,7 +1234,7 @@ pub unsafe fn heap_destroy(hb: *mut HeapBox) {
         while !seg.is_null() {
             let end = (*seg).next_free_slice as usize;
             let mut idx = segment::HEADER_SLICES;
-            // Same running-pointer walk as `thread_done`'s — the sibling site,
+            // Same running-pointer walk as `thread_done`'s; the sibling site,
             // checked because a defect in one slice walk is a defect in every
             // slice walk. Not exercised by `mleak` (this is `heap_destroy`, not
             // thread teardown), so it carries no measurement of its own; it is
@@ -1319,7 +1319,7 @@ unsafe fn release_heap_box(hb: *mut HeapBox) {
 // ---------------------------------------------------------------------------
 
 /// Subprocess isolation (M6, plan §5.9): threads tagged with a subproc id
-/// abandon/reclaim only within it — separate interpreters never exchange
+/// abandon/reclaim only within it; separate interpreters never exchange
 /// segments. Id 0 is the main subprocess.
 const MAX_SUBPROCS: usize = 64;
 
@@ -1387,7 +1387,7 @@ pub fn subproc_add_current_thread(id: usize) {
     // without touching the thread-local (see `HeapBox::subproc`). Tagging
     // before the first allocation is the common order and is covered by
     // `create_heap` reading `my_subproc()`; this covers tagging AFTER the heap
-    // already exists. Deliberately does NOT bootstrap a heap — a thread that
+    // already exists. Deliberately does NOT bootstrap a heap; a thread that
     // tags itself and never allocates should not be given one.
     let hb = BACKING_PTR.with(|c| c.get());
     if !hb.is_null() {

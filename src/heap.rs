@@ -55,7 +55,7 @@ const fn bins_max() -> usize {
 /// A doubly-linked queue of pages serving one bin.
 #[derive(Clone, Copy)]
 pub struct PageQueue {
-    /// Front page — the one the fast path allocates from.
+    /// Front page; the one the fast path allocates from.
     pub first: *mut Page,
     /// Back page.
     pub last: *mut Page,
@@ -129,7 +129,7 @@ impl Stats {
 ///
 /// `Heap::default()` used to leave `delayed` NULL, so the allocation heartbeat
 /// had to test for null on every slow-path allocation before it could even
-/// peek at the list — three instructions, 2.56 M times on `cfrac`, to rule out
+/// peek at the list; three instructions, 2.56 M times on `cfrac`, to rule out
 /// a case that cannot arise. The ONLY heap left holding the default value is
 /// the immortal EMPTY heap, and it owns no pages, so nothing can ever push
 /// here; every real heap has `delayed` repointed at its own HeapBox during
@@ -138,7 +138,7 @@ impl Stats {
 /// This is the same immortal-sentinel arrangement `direct[]` already uses with
 /// `empty_page_ptr()`, for the same reason: a fast path that can read through
 /// a sentinel unconditionally beats one that must first prove it is safe to
-/// read. Note the sentinel is deliberately NOT a HeapBox — `xheap` doubles as
+/// read. Note the sentinel is deliberately NOT a HeapBox; `xheap` doubles as
 /// the HeapBox address (see `box_of_xheap`), and the empty heap never stores
 /// `delayed` into a page because it never owns one.
 static EMPTY_DELAYED: DelayedList = DelayedList::new();
@@ -170,7 +170,7 @@ pub struct Heap {
     /// Owned Normal segments.
     pub segments: *mut Segment,
     /// Empty segments currently parked in the list. Policy: keep ONE empty
-    /// segment cached (upstream caches segments too); free beyond that —
+    /// segment cached (upstream caches segments too); free beyond that;
     /// without this, large alloc/free cycles pay a 32 MiB OS round-trip each.
     pub empty_segments: u32,
     /// Address of this heap's [`DelayedList`] (inside the owning HeapBox);
@@ -201,7 +201,7 @@ pub struct Heap {
     /// them reads it; the flag packs into existing padding.
     pub large_freed: bool,
     /// Arena restriction: allocate segments only from this arena (−1 = any
-    /// arena, then the OS — `mi_heap_new_in_arena`).
+    /// arena, then the OS; `mi_heap_new_in_arena`).
     pub arena_id: i32,
     /// Heap tag stamped on every page (visitor filtering; `mi_heap_new_ex`).
     pub tag: i32,
@@ -243,7 +243,7 @@ pub struct Heap {
 ///
 /// This is a `const` ITEM, not a loop inside `Heap::new`. `Heap::new` is a
 /// `const fn`, but it is CALLED at runtime by `create_heap`, and a `const fn`
-/// called at runtime just runs — so every thread that started re-derived all
+/// called at runtime just runs; so every thread that started re-derived all
 /// MAX_NORMAL_BIN block sizes through `bins::bin_size`'s shift-and-mask
 /// arithmetic. A `const` item is guaranteed to be evaluated at compile time,
 /// so the table becomes a static blob the thread copies.
@@ -268,7 +268,7 @@ impl Heap {
             pages: EMPTY_QUEUES,
             // NOT hoisted to a `const` blob like EMPTY_QUEUES above. REFUTED
             // 2026-08-21: doing so cuts 126k Ir out of this crate's symbols and
-            // adds 129k to libc's `memcpy` — the whole-program count gets
+            // adds 129k to libc's `memcpy`; the whole-program count gets
             // WORSE. A repeated-element fill LLVM already turns into a tight
             // store loop is not worth trading for a rodata copy; EMPTY_QUEUES
             // wins because its elements are COMPUTED, not repeated.
@@ -349,7 +349,7 @@ impl Heap {
     pub fn malloc(&mut self, size: usize) -> (*mut u8, bool) {
         if size <= SMALL_SIZE_MAX {
             let w = wsize_from_size(size);
-            // NEVER null — an empty slot holds the shared empty-page sentinel,
+            // NEVER null; an empty slot holds the shared empty-page sentinel,
             // whose free list is permanently null. That is what lets this be a
             // SINGLE test: "did we get a block?" also answers "was there a
             // page?" (upstream's `_mi_page_empty`).
@@ -373,7 +373,7 @@ impl Heap {
     /// # Safety note
     /// `bin` must be `bins::bin(size)` and `size` in the medium range; the
     /// peek reads the bin's queue front and falls through to the generic path
-    /// on any miss, so a wrong bin would mis-size a block rather than fault —
+    /// on any miss, so a wrong bin would mis-size a block rather than fault;
     /// hence the debug assertion.
     fn malloc_in_bin(&mut self, size: usize, bin: usize) -> (*mut u8, bool) {
         ra_debug_assert_eq!(bin, bins::bin(size), "malloc_in_bin: bin/size disagree");
@@ -385,8 +385,8 @@ impl Heap {
         //
         // `direct[]` is indexed by word size and stops at SMALL_WSIZE_MAX, so
         // everything from 1 KiB to 64 KiB used to fall straight through to
-        // `malloc_generic` — the heartbeat, the queue walk, the full-page
-        // parking, `update_direct` — on EVERY allocation, even when the bin's
+        // `malloc_generic`; the heartbeat, the queue walk, the full-page
+        // parking, `update_direct`; on EVERY allocation, even when the bin's
         // front page had a block ready. `rptest` allocates 8..4000 bytes and
         // paid that on 29% of its allocations; upstream has the same hole.
         //
@@ -397,7 +397,7 @@ impl Heap {
         //
         // NOTE the shape this is NOT: peeking here from `alloc::malloc_slow`,
         // on the plain-malloc path, is a large REGRESSION (`big`/`large`
-        // +25.00 Ir/op) — a tight alloc/free loop frees onto `local_free`, so
+        // +25.00 Ir/op); a tight alloc/free loop frees onto `local_free`, so
         // the queue front's `free` list is always dry and the peek can never
         // hit. It pays only where a populated free list is actually left
         // behind, which is why it lives here and not there.
@@ -415,13 +415,13 @@ impl Heap {
         self.malloc_generic(size)
     }
 
-    /// Allocate `size` bytes, fully zeroed — `malloc` + zeroing, but with the
+    /// Allocate `size` bytes, fully zeroed; `malloc` + zeroing, but with the
     /// popped page IN HAND so the recycled-block path never re-resolves the
     /// usable size.
     ///
     /// The public `zalloc`/`calloc` used to do `malloc(size)` then
     /// `zero_block(p, is_zero)`, and `zero_block`'s non-zero arm called
-    /// `usable_size(p)` — which masks to the segment, resolves the page, checks
+    /// `usable_size(p)`; which masks to the segment, resolves the page, checks
     /// the segment kind and un-aligns, all to recover a `block_size` this
     /// function already holds in `(*p).block_size`. On the steady calloc churn
     /// path (recycled block ⇒ `free_is_zero` false) that resolution ran on
@@ -437,7 +437,7 @@ impl Heap {
             if !b.is_null() {
                 self.stat_alloc();
                 // SAFETY: b is a live block of p; `(*p).block_size` is its
-                // usable extent — this path never hands out an interior
+                // usable extent; this path never hands out an interior
                 // (aligned-at) pointer, so no unalign is needed.
                 unsafe {
                     if (*p).free_is_zero {
@@ -455,8 +455,8 @@ impl Heap {
     /// `zalloc`'s miss, out of line and in TAIL position.
     ///
     /// Inline, this arm's call to `malloc_generic` had to return here to zero
-    /// the block, so `size` was live across it and every `calloc` — hit or
-    /// miss — paid a frame for it: `push`/`push` on entry and `add`/`pop`/
+    /// the block, so `size` was live across it and every `calloc`; hit or
+    /// miss; paid a frame for it: `push`/`push` on entry and `add`/`pop`/
     /// `pop` before the fast path's `jmp memset` (callgrind, opscan `calloc`,
     /// hit rate 94 %). Out here the fast path is a leaf.
     #[cold]
@@ -478,12 +478,12 @@ impl Heap {
         b
     }
 
-    /// The slow path — mimalloc's heartbeat: runs when a fast list is dry, so
+    /// The slow path; mimalloc's heartbeat: runs when a fast list is dry, so
     /// deferred work (collect, extend, fresh pages; later: purge, deferred
     /// frees) happens at a regular allocation cadence.
-    // NOTE (2026-08-21): threading the bin through — `malloc_in_bin` derives
+    // NOTE (2026-08-21): threading the bin through; `malloc_in_bin` derives
     // `bins::bin(size)` to pick the queue it peeks, and on a miss this
-    // function derived the very same bin again — was measured and reverted.
+    // function derived the very same bin again; was measured and reverted.
     // It is worth −36,918 Ir on `rptest` (−0.35%) and costs `small` +0.02 and
     // `batch_lifo` +0.06 Ir/op, because the "bin not yet known" marker is a
     // compare every generic call pays, including the small ones that never had
@@ -499,18 +499,18 @@ impl Heap {
     /// P4d measured exactly that on a XIAO ESP32-S3: 22,533 of 50,000 churn
     /// allocations returned null from a heap that a single `collect` restored
     /// from 8 to 240 blocks of capacity (docs/plans/small-metal.md §2.14). The
-    /// periodic `generic_collect` sweep does not cover it — that battery makes
+    /// periodic `generic_collect` sweep does not cover it; that battery makes
     /// only ~649 generic trips in total, far under the 10,000 default, so the
     /// timer never fires. This trigger is failure, not a clock.
     ///
-    /// `collect_inner(true, true)` is `mi_collect(true)` — reclaim orphans
+    /// `collect_inner(true, true)` is `mi_collect(true)`; reclaim orphans
     /// too, since this is the last resort before null.
     ///
     /// **Where the retry test lives is a cost decision.** It first sat here as
     /// `let r = once(size); if r.0.is_null() { collect; once(size) }`, which
     /// read as free on the happy path and was not: a test AFTER the call means
-    /// the call is no longer in tail position, so `alloc::malloc_slow` — whose
-    /// own doc says "this arm must stay a TAIL call" — grew a frame, a spill of
+    /// the call is no longer in tail position, so `alloc::malloc_slow`; whose
+    /// own doc says "this arm must stay a TAIL call"; grew a frame, a spill of
     /// `size` and a `test; je` again, 16 Ir around a 1-instruction jump on
     /// every slow-path allocation (callgrind, opscan `big`). Now the test is in
     /// `malloc_generic_once`'s epilogue, where the result is already in a
@@ -519,16 +519,16 @@ impl Heap {
     /// And "only once" is a THREAD-LOCAL, not a parameter. As a `retry: bool`
     /// argument it cost every generic trip a `mov $1` at the call, a copy into
     /// a callee-saved register, and a flag test ahead of the null test in the
-    /// epilogue — about four instructions to decide something only a null
+    /// epilogue; about four instructions to decide something only a null
     /// result ever asks. Now the epilogue tests the result alone, and the flag
     /// is read on the OOM path only.
     ///
     /// Inside the chain the zero flag is a `u8`, and it becomes a `bool` only
     /// here. A `(*mut u8, bool)` pair return makes the caller re-truncate the
     /// flag (`and $0x1,%dl`) after every call that returns one, which is what
-    /// kept `malloc_generic_once` from TAIL-calling `grow_front` — the
+    /// kept `malloc_generic_once` from TAIL-calling `grow_front`; the
     /// commonest generic outcome on a real program (jq: 10,307 of 11,229
-    /// trips) — and the walk. Callers that want only the pointer, like
+    /// trips); and the walk. Callers that want only the pointer, like
     /// `alloc::malloc_slow`, drop the conversion entirely.
     #[inline]
     pub(crate) fn malloc_generic(&mut self, size: usize) -> (*mut u8, bool) {
@@ -546,7 +546,7 @@ impl Heap {
     ///
     /// NOTE (2026-09-24, REFUTED on real programs): splitting the medium
     /// collect-and-retry into a frameless entry that tail-calls the rest was
-    /// worth **-11.00 Ir/op** on opscan `big`/`large` and -6.83 on `mixed` —
+    /// worth **-11.00 Ir/op** on opscan `big`/`large` and -6.83 on `mixed`;
     /// the arm was paying this function's four-register frame. It cost every
     /// OTHER generic trip ~8 Ir (an alignment `push` pinned by the collect
     /// walk's diverging `double_free_abort`, a `pop`, a bool zero-extension
@@ -556,8 +556,8 @@ impl Heap {
     /// (see `page_collect_impl`).
     ///
     /// The OOM test is NOT here. In this epilogue it sat after every arm,
-    /// including the one that serves most real-program trips — jq: 10,307 of
-    /// 11,229 generic trips end in `grow_front` — which it turned from a tail
+    /// including the one that serves most real-program trips; jq: 10,307 of
+    /// 11,229 generic trips end in `grow_front`; which it turned from a tail
     /// call into `call`, `jmp`, a copy and a `test; jne` (callgrind, per
     /// instruction), for an arm that cannot fail. It lives at the three exits
     /// that CAN return null: the fresh-page carve at the end of the walk, and
@@ -630,7 +630,7 @@ impl Heap {
         // NOTE (2026-09-24, REFUTED): the arm usually MISSES on a real program
         // (perl: 7,708 of 11,384 generic trips entered it, 7,695 found the
         // front page dry after the collect), so those trips derive this bin
-        // twice — here and after the heartbeat. Computing it ONCE above both
+        // twice; here and after the heartbeat. Computing it ONCE above both
         // uses made it live across the heartbeat's calls: opscan `big`/`large`
         // +17.00, `mixed` +11.86, perl allocator +101,962. Recomputing a pure
         // value is cheaper than holding it in a callee-saved register.
@@ -640,7 +640,7 @@ impl Heap {
             if !p.is_null() {
                 // POP FIRST, as `malloc`'s own fast path does: when the front
                 // page's free list is non-empty the collect below changes
-                // nothing the pop needs — it would test the list, read the
+                // nothing the pop needs; it would test the list, read the
                 // cross-thread word and re-load the list, eight instructions
                 // ahead of the pop on every medium hit (opscan `mixed`,
                 // callgrind per instruction). Remote frees still get
@@ -661,7 +661,7 @@ impl Heap {
                 // knows it. Written as `(stole, pop)` and tested after, LLVM
                 // merged the two collect outcomes first and then materialised
                 // and re-tested a flag that is constant on the path that
-                // matters — `xor %eax,%eax` … `test %al,%al; je`, two dead
+                // matters; `xor %eax,%eax` … `test %al,%al; je`, two dead
                 // instructions on every medium hit (opscan `big`/`large`).
                 if unsafe { crate::page::page_collect(p) } {
                     self.saw_remote_free = true;
@@ -676,7 +676,7 @@ impl Heap {
                 // The front page is dry but not fully carved: grow it HERE.
                 // Falling through, the trip ran the heartbeat, derived this
                 // same bin again, collected this same page again and only
-                // then reached `grow_front` — and on a real program that is
+                // then reached `grow_front`; and on a real program that is
                 // the common medium outcome, not the hit (perl: 7,693 of
                 // 7,707 medium trips missed here; callgrind, per
                 // instruction). Skipping the heartbeat is what the hit above
@@ -684,7 +684,7 @@ impl Heap {
                 // the walk is needed.
                 // SAFETY: `p` is the live front page of this bin's queue,
                 // its free list just came back empty, and it has room to
-                // carve — `grow_front`'s contract.
+                // carve; `grow_front`'s contract.
                 //
                 // `w` is passed as "above the direct table" rather than
                 // computed: `grow_front` reads it only for that test, a medium
@@ -715,7 +715,7 @@ impl Heap {
         // declared the option and read it nowhere, so nothing ever collected on
         // its own: a heap that had touched many size classes kept a page per
         // class forever and could not give the slices back, even though a
-        // manual `collect` would have. P4d measured that on hardware — 512 B
+        // manual `collect` would have. P4d measured that on hardware; 512 B
         // capacity decaying 168 -> 8 blocks and 22,533 of 50,000 churn
         // allocations returning null with 61,440 bytes of the region free
         // (docs/plans/small-metal.md §2.14).
@@ -764,7 +764,7 @@ impl Heap {
                     //
                     // `update_direct` re-derives the bin's block size, its top
                     // word index and the front page before discovering that
-                    // nothing moved — ten instructions to confirm a no-op, on
+                    // nothing moved; ten instructions to confirm a no-op, on
                     // the path 99.5% of generic allocations take. `direct[]`
                     // is only ever written as a whole bin-range, so ANY one
                     // slot of this bin answers for all of them, and the
@@ -791,7 +791,7 @@ impl Heap {
     ///
     /// Out of line for a reason invisible in the source. Everything on the
     /// fast path above returns or tail-calls, so nothing of ours is live
-    /// across a call — except here: `page_extend` had `self`, `bin` and `p`
+    /// across a call; except here: `page_extend` had `self`, `bin` and `p`
     /// live across it, and that ALONE forced `malloc_generic` to preserve two
     /// callee-saved registers, on every generic allocation, for an arm that
     /// most of them never reach.
@@ -806,7 +806,7 @@ impl Heap {
     /// ```
     ///
     /// perl pays one call per extend and it carves constantly, so the arm
-    /// marked `#[cold]` here is genuinely warm in that one workload — the same
+    /// marked `#[cold]` here is genuinely warm in that one workload; the same
     /// shape as the fresh-page split refuted on alloc-test at +145,129 perl.
     /// It is accepted anyway because the ratio is 114:1 in instructions and
     /// the gain is corpus-wide (every `opscan` op improves, several by more
@@ -840,8 +840,8 @@ impl Heap {
     /// The rest of [`Heap::malloc_generic`]: park the pages that cannot serve,
     /// walk the queue, and carve a fresh page if none can.
     ///
-    /// Split off so the overwhelmingly common outcome — the queue's FRONT page
-    /// has a block, or can grow one — does not pay a frame sized for the walk,
+    /// Split off so the overwhelmingly common outcome; the queue's FRONT page
+    /// has a block, or can grow one; does not pay a frame sized for the walk,
     /// the fresh-page carve and the OOM arm. That frame cost eight
     /// instructions of push and nine of pop on EVERY generic allocation, 20%
     /// of the function, for machinery most calls never reach.
@@ -874,8 +874,8 @@ impl Heap {
                 }
                 if (*p).free.is_null() && (*p).capacity < (*p).reserved {
                     // `(*p).area` is the cached payload start (see `Page::area`);
-                    // it replaces `segment_of + page_index + page_area` — a mask,
-                    // a division and a shift — with one load on the refill path.
+                    // it replaces `segment_of + page_index + page_area`; a mask,
+                    // a division and a shift; with one load on the refill path.
                     page_extend(p, (*p).area);
                     self.stats.extends += 1;
                 }
@@ -885,9 +885,9 @@ impl Heap {
                     // queue before advancing, so the page the loop is looking
                     // at is always the front already, and a `debug_assert_eq!`
                     // in its place ran the whole `debug_checks` suite without
-                    // firing. Deleting it nonetheless measured WORSE —
+                    // firing. Deleting it nonetheless measured WORSE;
                     // 52.920 -> 52.945 Ir/op on an instrument exact to the
-                    // unit — because the compare is free in practice and its
+                    // unit; because the compare is free in practice and its
                     // removal perturbs register allocation around the return.
                     // Kept, both for the invariant it documents and because it
                     // is the cheaper of the two forms. Do not "clean this up"
@@ -903,12 +903,12 @@ impl Heap {
                 }
                 // Truly full: park it so the queue front stays useful.
                 let next = (*p).next;
-                // Park it — deliberately INLINE. Outlining this as a
+                // Park it; deliberately INLINE. Outlining this as a
                 // `#[cold]` helper was a −2,415,021 win on `cfrac` when
                 // `malloc_generic` was one large function; once the walk was
                 // split out (`malloc_generic_walk`), the same change turned
-                // into a LOSS on every workload measured — cfrac +117,465,
-                // perl +23,521, sh6bench +1,553,862 — because this code now
+                // into a LOSS on every workload measured; cfrac +117,465,
+                // perl +23,521, sh6bench +1,553,862; because this code now
                 // sits inside a function that is ALREADY out of line and
                 // entered on 0.53% of generic calls. Outlining it again only
                 // nests a second call inside the rare path.
@@ -934,12 +934,12 @@ impl Heap {
                 queue_push_front(&raw mut self.pages[BIN_FULL], p);
                 p = next;
             }
-            // No usable page — carve a fresh one.
+            // No usable page; carve a fresh one.
             let bsize = (*q).block_size;
             let p = self.fresh_page(bin, bsize);
             if p.is_null() {
                 self.update_direct(bin);
-                // OOM: the one reclaim-and-retry, with this bin's block size —
+                // OOM: the one reclaim-and-retry, with this bin's block size;
                 // the same class and the same block the caller would get.
                 // Here and not in `malloc_generic_once`'s epilogue: see
                 // `Heap::malloc_generic`.
@@ -957,13 +957,13 @@ impl Heap {
     // NOTE (2026-08-21): outlining the large/huge tail as a `#[cold]`
     // `malloc_generic_big`, to keep its register needs out of the binned
     // refill path's prologue, measured FLAT (+28 Ir on alloc-test's 2.2G).
-    // Its sibling — outlining the fresh-page tail — was worse than flat; see
+    // Its sibling; outlining the fresh-page tail; was worse than flat; see
     // below.
 
     // NOTE (2026-08-21): the no-usable-page tail was ALSO outlined here, as
     // `malloc_generic_fresh`, on the same "shrink the frame" reasoning as
     // `malloc_generic_big` above. It gained alloc-test 0.58M Ir and cost PERL
-    // **+145,129** — perl carves fresh pages constantly, where alloc-test
+    // **+145,129**; perl carves fresh pages constantly, where alloc-test
     // carves a few hundred against 100M operations, so the call and argument
     // setup are paid on a path that is only cold in one of the two. Reverted:
     // a split is only worth it where the outlined arm is genuinely rare.
@@ -971,7 +971,7 @@ impl Heap {
     /// The guarded-object sampling arm of [`Heap::malloc_generic`].
     ///
     /// `guarded_rate` is 0 unless the `guarded_max` option is set, so in the
-    /// shipped default this never runs at all — but its call to
+    /// shipped default this never runs at all; but its call to
     /// `guarded_alloc`, which carves a dedicated segment with a PROT_NONE
     /// trailing page, put its register needs in `malloc_generic`'s prologue
     /// and epilogue regardless.
@@ -1008,7 +1008,7 @@ impl Heap {
             // page's payload (see `page_extend`), so the block count has to
             // come down by the bytes it occupies or the last block would run
             // off the end of the span. Sized from the PRE-reduction count,
-            // which is conservative — the map that actually gets carved is
+            // which is conservative; the map that actually gets carved is
             // sized from the reduced `reserved` and is therefore no larger.
             //
             // `bs_shift`/`bs_inv` turn an address delta into a block index
@@ -1082,7 +1082,7 @@ impl Heap {
                 seg = (*seg).next;
             }
             // Before reserving fresh OS memory: adopt abandoned segments from
-            // dead threads (bounded — this is a slow-path heartbeat duty).
+            // dead threads (bounded; this is a slow-path heartbeat duty).
             // ADOPT UNTIL SATISFIED, not twice. The old bound was `tries < 2`:
             // with orphans piled up we adopted at most two, re-scanned, and
             // then took a FRESH 32 MiB segment from the arena anyway while the
@@ -1090,8 +1090,8 @@ impl Heap {
             // 2048-block allocation burst reclaimed 4. Each orphan is 32 MiB,
             // which is the RSS tail.
             //
-            // Now each adopted segment is tried IMMEDIATELY — the one just
-            // taken is the one most likely to have room — and the loop stops as
+            // Now each adopted segment is tried IMMEDIATELY; the one just
+            // taken is the one most likely to have room; and the loop stops as
             // soon as the request is met or the list is empty. The cap only
             // exists so a huge orphan backlog cannot stall one allocation; it
             // is not a reclaim budget (see MAX_ADOPT at the top of the fn).
@@ -1102,7 +1102,7 @@ impl Heap {
                 }
                 if !self.adopt_segment(aseg) {
                     // Adoption RELEASED it (arrived empty, or a dead huge
-                    // block). `aseg` is unmapped — the request is unmet, so
+                    // block). `aseg` is unmapped; the request is unmet, so
                     // keep draining the abandoned list rather than touching it.
                     continue;
                 }
@@ -1143,7 +1143,7 @@ impl Heap {
     }
 
     /// Large objects (64 KiB..16 MiB): one single-block page spanning enough
-    /// slices, allocated fresh per request and retired on free (no queue —
+    /// slices, allocated fresh per request and retired on free (no queue;
     /// span reclamation IS the reuse mechanism).
     fn large_alloc(&mut self, size: usize) -> (*mut u8, bool) {
         let slices = size.div_ceil(SEGMENT_SLICE_SIZE);
@@ -1182,8 +1182,8 @@ impl Heap {
             (*p).bin = BIN_HUGE as u8; // marker: unqueued single-block span
             // `blockmap`: a single-block span carves no map, and the map code
             // knows that only by `payload` being null. This slot may have been
-            // a small page's span start, and `fresh_page` — the one other
-            // writer — is not on this path, so a stale `payload` survived: an
+            // a small page's span start, and `fresh_page`; the one other
+            // writer; is not on this path, so a stale `payload` survived: an
             // adopted segment's collect then decoded this block against the
             // OLD tenant's map, read a bit past the end of this block, and
             // aborted as a double free. `stress_mt` on 4 CPUs, every run.
@@ -1233,7 +1233,7 @@ impl Heap {
 
     /// Out of line: `segment::huge_alloc` returns its `Result` through a stack
     /// slot, and inlined here that slot became part of `malloc_generic_once`'s
-    /// frame — a `sub`/`add` of the stack pointer on EVERY generic trip for
+    /// frame; a `sub`/`add` of the stack pointer on EVERY generic trip for
     /// an arm taken on requests above 32 MiB (callgrind, per instruction).
     #[inline(never)]
     fn huge_alloc(
@@ -1271,7 +1271,7 @@ impl Heap {
                 // counts it as one (`segments_freed` next to `huge_free`,
                 // heap.rs:1243). Without this the pair is asymmetric and a
                 // workload that cycles huge blocks ends with more segments
-                // freed than allocated — an impossible reading from the
+                // freed than allocated; an impossible reading from the
                 // counters this project uses as its work-parity instrument.
                 // Found by P2 of docs/plans/small-metal.md.
                 self.stats.segments += 1;
@@ -1290,8 +1290,8 @@ impl Heap {
     /// NOT be released.**
     ///
     /// This mirrors [`Heap::remove_segment`], and for the same reason. That
-    /// function used to end in a bare `debug_assert!(false, …)` — compiled
-    /// out in release — so a caller that failed to unlink fell through and
+    /// function used to end in a bare `debug_assert!(false, …)`; compiled
+    /// out in release; so a caller that failed to unlink fell through and
     /// freed a segment still linked in another list, leaving a dangling head
     /// that later crashed `thread_done`'s walk (0.4.0, defect #3; the probe
     /// fired in 4 of 30 runs). The normal-segment path was fixed by returning
@@ -1306,7 +1306,7 @@ impl Heap {
     unsafe fn remove_huge_segment(&mut self, seg: *mut Segment) -> bool {
         // SAFETY: forwarded contract.
         let unlinked = unsafe { self.try_unlink_huge_segment(seg) };
-        // Diagnostic only — the RETURN above is what the caller acts on, and
+        // Diagnostic only; the RETURN above is what the caller acts on, and
         // it is correct in release where this assertion does not exist.
         ra_debug_assert!(unlinked, "huge segment not in heap list");
         unlinked
@@ -1315,8 +1315,8 @@ impl Heap {
     /// The list walk itself, with NO diagnostic attached.
     ///
     /// Split out so the DECISION is testable: with the `debug_assert!` inline,
-    /// a test build panics on the not-found path and the `false` return — the
-    /// entire point of the fix — can never be observed. `unlink_tests` below
+    /// a test build panics on the not-found path and the `false` return; the
+    /// entire point of the fix; can never be observed. `unlink_tests` below
     /// exercises this directly, which is what turns "reasoned fix" into
     /// "reproduced fix" (the ledger's standing complaint about the 0.3.2-era
     /// repairs is that they were the former).
@@ -1354,19 +1354,19 @@ impl Heap {
         offset: usize,
     ) -> (*mut u8, bool) {
         // HOT: upstream's aligned fast path (`mi_heap_malloc_zero_aligned_at_fast`)
-        // — don't PROVE alignment from the bin geometry, peek the bin's next
+        //; don't PROVE alignment from the bin geometry, peek the bin's next
         // free block and test its ACTUAL address with one AND.
         //
-        // Everything else — the size/alignment bound, the natural-fit search
-        // through `good_size`, huge placement and oversize-and-adjust — lives
+        // Everything else; the size/alignment bound, the natural-fit search
+        // through `good_size`, huge placement and oversize-and-adjust; lives
         // in `malloc_aligned_at_slow`. It is not the branches that cost: it is
         // that sharing a frame with them made this function spill callee-saved
         // registers, and the prologue and epilogue that entailed measured
-        // 20.00 Ir/op — 40% of the whole function — on a path that uses almost
+        // 20.00 Ir/op; 40% of the whole function; on a path that uses almost
         // no registers at all.
         //
         // BOTH halves of the validation stay on this side. `is_power_of_two`
-        // because `align - 1` is only a correct mask for a power of two — a
+        // because `align - 1` is only a correct mask for a power of two; a
         // caller passing 3 would otherwise be handed a block satisfying
         // `& 2 == 0`. And the upper bound because leaving it to the cold half
         // changes OBSERVABLE behaviour: an `align` past SEGMENT_SIZE/2, which
@@ -1380,7 +1380,7 @@ impl Heap {
         // half is sound HERE and only here: `align == 0` makes the mask
         // `usize::MAX`, which no non-null block address can satisfy, so a zero
         // alignment still falls through to the full validation below and is
-        // still refused — it just takes the cold road to get there.
+        // still refused; it just takes the cold road to get there.
         if offset == 0
             && size <= SMALL_SIZE_MAX
             && align & align.wrapping_sub(1) == 0
@@ -1393,11 +1393,11 @@ impl Heap {
             // `page_pop` performs.
             let b = unsafe { (*p).free };
             // `wrapping_sub`: `align == 0` reaches this peek (the power-of-two
-            // test admits it), and the mask must then be `usize::MAX` — which
-            // fails for any non-null `b` and takes the refusing slow path —
+            // test admits it), and the mask must then be `usize::MAX`; which
+            // fails for any non-null `b` and takes the refusing slow path;
             // not a debug overflow. Identical release codegen.
             if !b.is_null() && b.addr() & align.wrapping_sub(1) == 0 {
-                // SAFETY: as `Heap::malloc` — pop from this thread's own page.
+                // SAFETY: as `Heap::malloc`; pop from this thread's own page.
                 let b = unsafe { crate::page::page_pop(p) };
                 ra_debug_assert!(!b.is_null());
                 self.stat_alloc();
@@ -1450,13 +1450,13 @@ impl Heap {
             return self.malloc(size);
         }
         // NO PEEK HERE. Every caller of this function reaches it only
-        // because an IDENTICAL peek has just failed — `malloc_aligned_at`
+        // because an IDENTICAL peek has just failed; `malloc_aligned_at`
         // above, and `alloc::malloc_aligned_slow`, both run the same guard
         // against the same heap, the same page and the same free list, with
         // nothing in between. Repeating it could only fail again, so the copy
         // that used to sit here was pure cold-path tax.
         // Natural fit: only sound when the offset keeps block starts aligned,
-        // and only as far as the page area itself is aligned — a slice,
+        // and only as far as the page area itself is aligned; a slice,
         // hosted; `REGION_ALIGN` on a fixed region, where segments stride
         // from a `MAX_ALIGN_SIZE`-aligned base (`crate::REGION_STRIDES`).
         let natural = if crate::REGION_STRIDES {
@@ -1467,7 +1467,7 @@ impl Heap {
         if bins::is_aligned_to(offset, align) && size <= MEDIUM_OBJ_SIZE_MAX && align <= natural {
             // The bin is derived ONCE and handed on. `good_size(size)` is
             // `bin_size(bin(size))`, and the `malloc` it decides to call then
-            // re-derived the very same bin to reach the same queue —
+            // re-derived the very same bin to reach the same queue;
             // `bins::bin` is a leading-zeros and a pair of shifts, paid twice
             // per aligned allocation that lands here (29% of them on
             // `rptest`).
@@ -1504,7 +1504,7 @@ impl Heap {
             return (ptr::null_mut(), false);
         };
         if addr < block.addr() {
-            // SAFETY: as the overflow arm — block is ours and has not escaped.
+            // SAFETY: as the overflow arm; block is ours and has not escaped.
             unsafe { self.free_local(block) };
             return (ptr::null_mut(), false);
         }
@@ -1547,13 +1547,13 @@ impl Heap {
             }
             // Peek with a plain LOAD before the swap. This runs on every
             // slow-path allocation (the heartbeat's first duty), and on any
-            // thread that never receives a cross-thread free — the common
-            // single-threaded case, and the steady state of most others — the
+            // thread that never receives a cross-thread free; the common
+            // single-threaded case, and the steady state of most others; the
             // list is empty. An atomic LOAD is a bare `mov`; the `swap` that
             // drains it is a LOCKed read-modify-write (~an order of magnitude
             // dearer, and it dirties the cache line). Only pay the swap when
             // there is actually a block to take. A push that races in after an
-            // empty peek is simply processed on the next heartbeat — frees on
+            // empty peek is simply processed on the next heartbeat; frees on
             // this list are drained at heartbeat cadence by design, never
             // synchronously, so deferring one is already the contract.
             if (*self.delayed).head.load(Ordering::Acquire) == 0 {
@@ -1568,13 +1568,13 @@ impl Heap {
     /// The heartbeat runs on EVERY slow-path allocation and, on the common
     /// outcome, the peek above finds nothing and returns. But this loop calls
     /// `free_local`, and a call with values live across it is what forces the
-    /// caller to preserve callee-saved registers — so the whole of
+    /// caller to preserve callee-saved registers; so the whole of
     /// `malloc_generic` paid the push/pop for a list that is almost always
     /// empty. On `cfrac` that is 2.56 M calls against an empty list.
     ///
     /// Splitting this off measured EXACTLY FLAT the first time it was tried,
     /// because `page_extend` was then also live-across in the same frame and
-    /// held the registers on its own. It only pays once that one is gone —
+    /// held the registers on its own. It only pays once that one is gone;
     /// see `grow_front`.
     ///
     /// # Safety
@@ -1597,7 +1597,7 @@ impl Heap {
                 // Debug-only, like `allocs`/`frees` (`stat_alloc`) and
                 // upstream's `MI_STAT`: a read-modify-write per drained block
                 // on the cross-thread path, and nothing reads it but the stats
-                // printer — no test, bench or probe (unlike `generic` and
+                // printer; no test, bench or probe (unlike `generic` and
                 // `extends`, which the release bench prints as work-parity
                 // counters and so stay live).
                 #[cfg(debug_assertions)]
@@ -1649,13 +1649,13 @@ impl Heap {
         }
     }
 
-    /// Collect WITHOUT reclaiming orphans — for a heap that is being torn down.
+    /// Collect WITHOUT reclaiming orphans; for a heap that is being torn down.
     ///
     /// **This exists because reclaiming during teardown segfaulted 0.3.1.**
     /// `thread_done` and `heap_delete` both call a forced collect, and once
     /// `force` started adopting abandoned segments, a DYING thread would
     /// swallow every orphan from other dead threads into the heap it was about
-    /// to destroy — re-homing their pages onto a `DelayedList` that is freed
+    /// to destroy; re-homing their pages onto a `DelayedList` that is freed
     /// moments later. Reported by FFAI: 6/8 runs, and reproducible with five
     /// JPEG decodes.
     ///
@@ -1699,7 +1699,7 @@ impl Heap {
         unsafe {
             // `force` RECLAIMS ABANDONED SEGMENTS. It used to be ignored
             // (`_force`), which made `mi_collect(true)` a per-heap page sweep
-            // and nothing more — it never took back an orphan — and that is a
+            // and nothing more; it never took back an orphan; and that is a
             // large part of why a caller's "trim" can measure ~0%.
             //
             // Orphans are adopted FIRST so the bin sweep below retires their
@@ -1709,7 +1709,7 @@ impl Heap {
             // span on force crashed the test suite with an access violation
             // (0xC0000005). `span_free` only purges spans of
             // `len >= MEDIUM_PAGE_SLICES`, so purging smaller ones reaches
-            // spans whose reuse path does not re-commit them — the M8 defect
+            // spans whose reuse path does not re-commit them; the M8 defect
             // (Windows MEM_DECOMMIT faults on touch where Linux MADV_DONTNEED
             // does not). A forced purge needs the recommit path audited first.
             // `reclaim`, NOT `force`: a teardown collect is forced but must
@@ -1788,7 +1788,7 @@ impl Heap {
             // store: nine instructions per bin). The thread-exit workload
             // gained 272 instructions per thread, but the split changed
             // inlining around the generic path's periodic collect and every
-            // opscan op got worse — `big`/`large` +4.00, `mixed` +2.89 — with
+            // opscan op got worse; `big`/`large` +4.00, `mixed` +2.89; with
             // perl +45,287 and python +79,035 whole-program.
             let qbase: *mut PageQueue = (&raw mut self.pages).cast::<PageQueue>();
             let mut q: *mut PageQueue = qbase.add(1);
@@ -1805,7 +1805,7 @@ impl Heap {
                     // `mi_page_all_free(page)`, at every collect level, with the
                     // comment "this will free retired pages as well". The
                     // keep-one-page-per-bin reuse cache is `mi_page_retire`'s
-                    // policy, on the FREE path — not collect's.
+                    // policy, on the FREE path; not collect's.
                     //
                     // Ours borrowed that exemption into collect, so no collect
                     // at any level could return a size class's slice to a
@@ -1855,7 +1855,7 @@ impl Heap {
     /// retire the already-dead ones (called with the segment OFF the global
     /// abandoned list, thread_id already set to us by the caller).
     ///
-    /// **Returns `false` when `seg` was RELEASED during adoption** — it is
+    /// **Returns `false` when `seg` was RELEASED during adoption**; it is
     /// unmapped, and the caller must not touch the pointer again. Adoption
     /// releases in two cases: a Huge segment whose block had already died, and
     /// a Normal segment that arrives empty when this heap already caches an
@@ -1872,7 +1872,7 @@ impl Heap {
     /// can still be queued on a different thread's quarantine.
     /// `seg` must be a Normal segment popped from the abandoned list, owned
     /// by nobody; calling thread becomes the owner.
-    #[must_use = "returns false when the segment was released — using it then is a use-after-free"]
+    #[must_use = "returns false when the segment was released; using it then is a use-after-free"]
     pub unsafe fn adopt_segment(&mut self, seg: *mut Segment) -> bool {
         #[cfg(feature = "debug_checks")]
         assert!(!self.debug_destroyable);
@@ -1889,7 +1889,7 @@ impl Heap {
                 if (*pg).used == 0 {
                     let _ = huge_free(seg);
                     self.stats.segments_freed += 1;
-                    return false; // RELEASED — `seg` is unmapped from here
+                    return false; // RELEASED; `seg` is unmapped from here
                 }
                 (*seg).next = self.huge_segments;
                 self.huge_segments = seg;
@@ -1903,11 +1903,11 @@ impl Heap {
             // Whether walk 1 saw a span that walk 2 could possibly act on. Walk
             // 2 only ever retires a BIN_HUGE span, and BIN_HUGE > MAX_NORMAL_BIN,
             // so every candidate it could find passes through the `else` arm
-            // below. Workloads that never allocate a large single-block span —
-            // which is most of them — skip the second full slice walk entirely.
+            // below. Workloads that never allocate a large single-block span;
+            // which is most of them; skip the second full slice walk entirely.
             let mut saw_large_span = false;
             // Walk by a RUNNING POINTER, not by re-indexing `pages[idx]` every
-            // step. `Page` is 88 bytes — not a power of two — so each index
+            // step. `Page` is 88 bytes; not a power of two; so each index
             // costs a multiply plus the array's bounds check; advancing by
             // `len` costs one add. The walk visits every carved slice, so this
             // is paid on each one.
@@ -1926,7 +1926,7 @@ impl Heap {
                     if bin <= MAX_NORMAL_BIN {
                         // NOT load-guarded. REFUTED 2026-08-21: wrapping this
                         // in `if flags & IN_FULL != 0` costs +1.97M Ir (+4.5% of
-                        // adopt) — exactly one instruction per page — because
+                        // adopt); exactly one instruction per page; because
                         // `fetch_and` is a LEAF op with nothing to skip, so the
                         // peek only adds a load and a branch. Same shape as the
                         // `fetch_or(HAS_ALIGNED)` sibling rejected in
@@ -1960,12 +1960,12 @@ impl Heap {
                 idx += len;
                 // `wrapping_add`, not `add`: the pointer is only ever
                 // DEREFERENCED while `idx < end` holds, which the span-partition
-                // invariant makes in-bounds — but the final advance of the loop
+                // invariant makes in-bounds; but the final advance of the loop
                 // computes a pointer that may be one past the carved region, and
                 // forming that with `add` would be UB even unread.
                 slot = slot.wrapping_add(len);
             }
-            // Queue fronts changed wholesale — rebuild the small-bin table.
+            // Queue fronts changed wholesale; rebuild the small-bin table.
             // REFUTED 2026-08-21: narrowing this to the bins the segment
             // actually touched, by tracking a min/max bin in the walk above,
             // is an Ir REGRESSION of +3.75M (+8.6% of adopt). The two compares
@@ -1984,7 +1984,7 @@ impl Heap {
             // ALL of them, restarting the walk after each retire (it coalesces,
             // so `idx` may now sit inside a merged free span). This loop used
             // to retire ONE and `break` with "leave the rest to later
-            // collects" — but a large span is never queued, so no collect ever
+            // collects"; but a large span is never queued, so no collect ever
             // visits it again: every other dead span stayed carved for the
             // life of the process. That is how a model loaded on one thread,
             // which then exited, and dropped on another stranded ~0.6 of the
@@ -2002,7 +2002,7 @@ impl Heap {
                     && (*slot).bin as usize == BIN_HUGE
                     && (*slot).used == 0
                 {
-                    // Retiring this span can empty the segment and RELEASE it —
+                    // Retiring this span can empty the segment and RELEASE it;
                     // in which case `seg` is unmapped and the `used_pages` read
                     // below would fault. This was the residual aarch64 crash:
                     // EXC_BAD_ACCESS in adopt_segment's own tail.
@@ -2041,7 +2041,7 @@ impl Heap {
                     // bin queues. Release only what we actually unlinked.
                     let _ = segment::segment_free(seg);
                     self.stats.segments_freed += 1;
-                    return false; // RELEASED — `seg` is unmapped from here
+                    return false; // RELEASED; `seg` is unmapped from here
                 }
             }
             true
@@ -2071,7 +2071,7 @@ impl Heap {
     /// `MI_DEBUG > 0` and **`MI_STAT 0` otherwise**, so the release oracle we
     /// benchmark against carries no counters at all. Ours were unconditional,
     /// which both cost real instructions on the hottest paths in the allocator
-    /// and made every published ratio an unfair comparison — a counters-on
+    /// and made every published ratio an unfair comparison; a counters-on
     /// build measured against a counters-off one. They stay on for `cargo
     /// test` (a debug profile), which is where the counters do their job:
     /// proving two binaries perform identical work.
@@ -2092,18 +2092,18 @@ impl Heap {
     }
 
     /// The tail of a local free that emptied its page: unqueue and retire the
-    /// span, unless this is the bin's only page (keep one warm — approximates
+    /// span, unless this is the bin's only page (keep one warm; approximates
     /// upstream's retire delay).
     ///
-    /// This is the ONLY part of a fast-path free that needs the owning heap —
-    /// upstream's `mi_free_block_local` touches none — and it runs on a small
+    /// This is the ONLY part of a fast-path free that needs the owning heap;
+    /// upstream's `mi_free_block_local` touches none; and it runs on a small
     /// fraction of frees, so `alloc::free` inlines the rest and calls here
     /// only when a page actually empties.
     ///
     /// Stays `#[inline]`, and that was MEASURED. Marking it `#[cold]` +
-    /// `#[inline(never)]` — on the theory that inlining its tree (`retire_span`
+    /// `#[inline(never)]`; on the theory that inlining its tree (`retire_span`
     /// -> `span_free` -> `segment_free`) was what forced `alloc::free` to save
-    /// callee-saved registers on the fast path — made things WORSE: perl
+    /// callee-saved registers on the fast path; made things WORSE: perl
     /// 1.0068 -> 1.0084, sqlite 1.0041 -> 1.0048, and `free`'s prologue gained
     /// back the `push r15` it was supposed to remove.
     ///
@@ -2115,15 +2115,15 @@ impl Heap {
         unsafe {
             let bin = (*pg).bin as usize;
             let q: *mut PageQueue = &raw mut self.pages[bin];
-            // NOTE (RSS investigation, 2026-08-06): deferring this retire —
+            // NOTE (RSS investigation, 2026-08-06): deferring this retire;
             // keeping the emptied page queued so the next round reuses the SAME
-            // memory instead of first-fitting a span elsewhere — was tried and
+            // memory instead of first-fitting a span elsewhere; was tried and
             // measured NO CHANGE to peak RSS (62.8 vs 62.6 MiB). Span re-carve
             // churn is real (504 pages retired and re-carved per round) but it
             // is NOT the +18% gap. Reverted; do not re-try without a new
             // mechanism.
-            // The keep-one-warm test is NOT repeated here. Both callers —
-            // `free`'s emptied branch and `retire_or_abort` — have already
+            // The keep-one-warm test is NOT repeated here. Both callers;
+            // `free`'s emptied branch and `retire_or_abort`; have already
             // established that this page is not its queue's sole member,
             // answering it from the page's own links without touching the
             // heap, so re-deriving `q` to ask again is provably dead.
@@ -2151,8 +2151,8 @@ impl Heap {
         // SAFETY: p is ours per the contract, so seg is a live segment header.
         unsafe {
             // NOTE (2026-08-21): passing the caller's already-read `flags`
-            // byte in as a fifth argument — to route this `match` on
-            // `HUGE_SEGMENT` and to spare the IN_FULL re-read below — measured
+            // byte in as a fifth argument; to route this `match` on
+            // `HUGE_SEGMENT` and to spare the IN_FULL re-read below; measured
             // **+6.05 Ir/op** on the cross-thread proxy, and +6.06 with only
             // the IN_FULL half. It is the ARGUMENT that costs: `free_general`
             // gained two (`seg`, `pg`) for −7.01 because the caller had them
@@ -2162,12 +2162,12 @@ impl Heap {
             // REFUTED (2026-08-22): splitting the huge-segment arm, the
             // un-park and the retire out as `#[cold]` tails, so the common
             // path would carry nothing live across a call. It removes the
-            // frame — 6.91 Ir, a third of this function — and it is still a
+            // frame; 6.91 Ir, a third of this function; and it is still a
             // LOSS: `free_local_at` +215,880 on the cross-thread op and
             // cfrac +232,152. The arms are not rare where this function is
             // hot. A cross-thread free lands on the owner's delayed list, and
             // when the owner drains it the pages it touches are exactly the
-            // ones that were parked or have just emptied — so the outlined
+            // ones that were parked or have just emptied; so the outlined
             // call fires on most of them. Third time this document records it:
             // "cold" is a property of the WORKLOAD, not of the code.
             match (*seg).kind {
@@ -2213,7 +2213,7 @@ impl Heap {
                     // REFUTED (2026-08-22): `page_all_free` is `used == 0`
                     // and `used_now` already holds that value, so this re-read
                     // looks free to remove. It is +147,456 on the cross-thread
-                    // op — keeping `used_now` live across the un-park arm's
+                    // op; keeping `used_now` live across the un-park arm's
                     // queue calls costs a register, and re-loading a field
                     // that is already hot in L1 costs less than spilling.
                     if page_all_free(pg) {
@@ -2314,7 +2314,7 @@ impl Heap {
                     // rightful owner will retire it.
                     let _ = segment::segment_free(seg);
                     self.stats.segments_freed += 1;
-                    return false; // RELEASED — `seg` is unmapped from here
+                    return false; // RELEASED; `seg` is unmapped from here
                 }
             }
             true
@@ -2324,7 +2324,7 @@ impl Heap {
     /// Unlink `seg` from the heap's segment list. **Returns whether it was
     /// actually found and unlinked.**
     ///
-    /// A `false` here means `seg` is not ours — so it must NOT be released.
+    /// A `false` here means `seg` is not ours; so it must NOT be released.
     /// This used to be a bare `debug_assert!(false, …)`, which is compiled out
     /// in release: the caller then fell through and `segment_free`d a segment
     /// that was still linked in some list, leaving a dangling pointer behind
@@ -2334,7 +2334,7 @@ impl Heap {
     ///
     /// # Safety
     /// Heap lock held.
-    #[must_use = "false means the segment is not ours — releasing it corrupts another list"]
+    #[must_use = "false means the segment is not ours; releasing it corrupts another list"]
     unsafe fn remove_segment(&mut self, seg: *mut Segment) -> bool {
         // SAFETY: list owned by this heap under the lock.
         unsafe {
@@ -2408,7 +2408,7 @@ impl Heap {
         // The queue already CARRIES its block size (`PageQueue::block_size`,
         // filled once at heap construction). Re-deriving it through
         // `bins::bin_size`'s shift-and-mask arithmetic on every call was work
-        // the struct had already done — and the load is free, because the very
+        // the struct had already done; and the load is free, because the very
         // next line touches `self.pages[bin]` anyway.
         let bsize = self.pages[bin].block_size;
         if bsize > SMALL_SIZE_MAX {
@@ -2426,8 +2426,8 @@ impl Heap {
         // Nothing to do when the range already points at this page. Every
         // entry in `[w_lo, w_hi]` is written together by the loop below and
         // this function is their only writer, so the top of the range answers
-        // for all of it in one load. The steady state — a bin whose queue
-        // front does not change between two slow-path allocations — then costs
+        // for all of it in one load. The steady state; a bin whose queue
+        // front does not change between two slow-path allocations; then costs
         // a compare instead of the `w_lo` derivation plus a store per wsize.
         if self.direct[w_hi] == page {
             return;
@@ -2438,11 +2438,11 @@ impl Heap {
             0 | 1 => 0,
             2 => 2,
             3..=8 => bin - 1,
-            // Stored, not recomputed — same reason as `bsize` above.
+            // Stored, not recomputed; same reason as `bsize` above.
             _ => self.pages[bin - 1].block_size / crate::types::INTPTR_SIZE + 1,
         };
         // REFUTED (larson-sized, 2026-08-21): this loop is 32.17 Ir per queue
-        // walk — 21% of the walk — because the wide bins span up to 32 word
+        // walk; 21% of the walk; because the wide bins span up to 32 word
         // sizes and it writes every slot. Both slice forms that would drop the
         // per-element bound are WORSE, on an instrument exact to the unit:
         //
@@ -2452,7 +2452,7 @@ impl Heap {
         //
         // LLVM already compiles the indexed form without a per-store check;
         // what the slice forms add is the range's own bounds computation. Do
-        // not retry without changing the DATA STRUCTURE — the cost here is the
+        // not retry without changing the DATA STRUCTURE; the cost here is the
         // width of a bin's word-size range, not the loop.
         let mut w = w_lo;
         while w <= w_hi {
@@ -2552,13 +2552,13 @@ pub unsafe fn visit_segment_blocks(
                 let mut freemap = [0u64; 128];
                 // A SINGLE_BLOCK page's `block_size` is `slices *
                 // SEGMENT_SLICE_SIZE`, which carries no bin geometry, so
-                // `div_by_block_size` does not apply — but such a page holds
+                // `div_by_block_size` does not apply; but such a page holds
                 // exactly one block, at offset 0, so it needs no division at
                 // all. Hoisted out of the closure: one flags load for the whole
                 // walk in place of a `div` per block.
                 let single = (*slot).flags.load(Ordering::Relaxed) & pflags::SINGLE_BLOCK != 0;
                 // Bounds-checked marking: a link that does not resolve to a
-                // block of THIS page means the list is corrupt — skip it
+                // block of THIS page means the list is corrupt; skip it
                 // rather than index the bitmap out of range.
                 let mut mark = |b: *mut Block| {
                     let addr = b.addr();
@@ -2580,7 +2580,7 @@ pub unsafe fn visit_segment_blocks(
                 };
                 // Links must be read through block_next: they are ENCODED in
                 // secure builds (reading them raw here indexed the bitmap
-                // with garbage — found by the M8 parallel gate).
+                // with garbage; found by the M8 parallel gate).
                 let mut b = (*slot).free;
                 while !b.is_null() {
                     mark(b);
@@ -2619,7 +2619,7 @@ pub unsafe fn visit_segment_blocks(
 /// # Safety
 /// Heap lock held; `page` not currently in any queue.
 unsafe fn queue_push_front(q: *mut PageQueue, page: *mut Page) {
-    // SAFETY: caller contract — page is a live slot.
+    // SAFETY: caller contract; page is a live slot.
     unsafe { crate::page::debug_validate_page(page, "queue_push_front") };
     // SAFETY: caller contract.
     unsafe {
@@ -2637,12 +2637,12 @@ unsafe fn queue_push_front(q: *mut PageQueue, page: *mut Page) {
 /// Append `page` to the BACK of `q`.
 ///
 /// The un-park path's enqueue. Keeping the queue HEAD stable is the whole
-/// point — see the call site in [`Heap::free_local_at`].
+/// point; see the call site in [`Heap::free_local_at`].
 ///
 /// # Safety
 /// Heap lock held; `page` is a live slot not currently linked in any queue.
 unsafe fn queue_push_back(q: *mut PageQueue, page: *mut Page) {
-    // SAFETY: caller contract — page is a live slot.
+    // SAFETY: caller contract; page is a live slot.
     unsafe { crate::page::debug_validate_page(page, "queue_push_back") };
     // SAFETY: caller contract.
     unsafe {
@@ -2690,7 +2690,7 @@ mod unlink_tests {
     /// anything, because its caller uses that answer to decide whether to
     /// RELEASE the segment. When it returned `()`, a failed unlink was
     /// invisible in release and the caller freed the segment regardless,
-    /// leaving a dangling head in whatever list still held it — defect #3 of
+    /// leaving a dangling head in whatever list still held it; defect #3 of
     /// the 0.4.0 family. That was fixed for NORMAL segments at the time and
     /// survived on the huge path until a semgrep rule written from the same
     /// incident found it (2026-08-19).
@@ -2719,7 +2719,7 @@ mod unlink_tests {
         let unlinked = unsafe { h.try_unlink_huge_segment(foreign) };
         assert!(
             !unlinked,
-            "claimed to unlink a segment that was never in the list — the              caller would now free it (0.4.0 defect #3)"
+            "claimed to unlink a segment that was never in the list; the              caller would now free it (0.4.0 defect #3)"
         );
         assert!(h.huge_segments.is_null(), "the empty list was mutated");
     }

@@ -23,7 +23,7 @@ mod wasm;
 #[cfg(all(target_arch = "wasm32", not(miri)))]
 use wasm as sys;
 
-// A target with no OS at all — a microcontroller, where memory is a region the
+// A target with no OS at all; a microcontroller, where memory is a region the
 // linker reserved (P1 of `docs/plans/small-metal.md`). This is the fifth arm
 // P0 found missing: `riscv32imac-unknown-none-elf` is none of the four above,
 // so before this existed no `sys` was named at all and every call through the
@@ -53,7 +53,7 @@ pub struct MemConfig {
     pub alloc_granularity: usize,
     /// Large/huge page size, 0 if unavailable to this process.
     pub large_page_size: usize,
-    /// OS overcommits (Linux) — commits may lazily succeed and fault later.
+    /// OS overcommits (Linux); commits may lazily succeed and fault later.
     pub has_overcommit: bool,
     /// Part of a mapping can be freed (`munmap` yes; `VirtualFree` no).
     pub has_partial_free: bool,
@@ -62,12 +62,12 @@ pub struct MemConfig {
 /// Whether [`free`] actually returns memory to the host.
 ///
 /// True everywhere except wasm: `munmap` and `VirtualFree(MEM_RELEASE)` both
-/// release the whole mapping (only PARTIAL free differs between them — that is
+/// release the whole mapping (only PARTIAL free differs between them; that is
 /// [`MemConfig::has_partial_free`], a different property). On wasm linear
 /// memory can only grow, so [`free`] is a no-op and a mapping handed to it
 /// would otherwise be unreachable forever. [`crate::os::free`] keys on this to
 /// hand such blocks to [`crate::arena::adopt_os_block`] instead, which is the
-/// allocator's ONLY recycling layer on such a platform — the segment cache
+/// allocator's ONLY recycling layer on such a platform; the segment cache
 /// this role is sometimes attributed to does not exist (upstream mimalloc v2
 /// deleted it when arenas replaced it, and this remake followed).
 ///
@@ -78,7 +78,7 @@ pub const FREE_RETURNS_MEMORY: bool = !cfg!(all(target_arch = "wasm32", not(miri
 /// Result of a successful [`alloc`].
 #[derive(Debug, Clone, Copy)]
 pub struct Alloc {
-    /// Base of the mapping — also what [`free`] must receive.
+    /// Base of the mapping; also what [`free`] must receive.
     pub ptr: *mut u8,
     /// Backed by large/huge pages (cannot be partially decommitted).
     pub is_large: bool,
@@ -118,7 +118,7 @@ pub unsafe fn alloc(
 /// Release a mapping obtained from [`alloc`].
 ///
 /// # Safety
-/// `ptr`/`size` must denote exactly one prior [`alloc`] result (whole mapping —
+/// `ptr`/`size` must denote exactly one prior [`alloc`] result (whole mapping;
 /// partial free only where `MemConfig::has_partial_free`), not yet freed.
 pub unsafe fn free(ptr: *mut u8, size: usize) -> Result<(), PrimError> {
     // SAFETY: forwarded contract.
@@ -197,7 +197,7 @@ pub fn numa_node_count() -> usize {
     sys::numa_node_count().max(1)
 }
 
-/// Copy the value of the environment variable `name` — NUL-terminated ASCII —
+/// Copy the value of the environment variable `name`; NUL-terminated ASCII;
 /// into `out`, **without allocating** (`_mi_prim_getenv`). `Some(len)` with the
 /// value's byte length when the variable is set and fits; `None` when it is
 /// unset, empty on Windows (the API reports both as 0 and upstream's prim
@@ -206,7 +206,7 @@ pub fn numa_node_count() -> usize {
 /// This exists because `options.rs` read the environment through
 /// `std::env::var`, whose key and value are both owned `String`s: 38 options
 /// x 2 prefixes made **251 allocations through the global allocator on the
-/// first allocation of every process** — inside the heap that was being set
+/// first allocation of every process**; inside the heap that was being set
 /// up (`docs/plans/youslowbro.md` §4). Hosted platforms only: a firmware has
 /// no environment, wasm has no raw `getenv`, and Miri interprets `std::env`
 /// itself, so `options.rs` keeps a `std::env` fallback for those.
@@ -220,14 +220,14 @@ pub fn getenv(name: &[u8], out: &mut [u8]) -> Option<usize> {
 }
 
 /// Call `f` with a pointer to every `NAME=VALUE` entry of the process
-/// environment, in order, each NUL-terminated — one walk of `environ`, without
+/// environment, in order, each NUL-terminated; one walk of `environ`, without
 /// allocating. Linux only (glibc and musl export `environ`; a macOS dylib has
 /// to go through `_NSGetEnviron`, and Windows has no such block of C strings).
 ///
 /// For `options.rs`, which needs 38 options under two prefixes: as 76
 /// [`getenv`] calls that is 76 walks of the whole environment, 17,372
 /// instructions inside libc and 27,011 inclusive on the first allocation of
-/// every process — 2 % of a one-line `sort` (callgrind). One walk that looks
+/// every process; 2 % of a one-line `sort` (callgrind). One walk that looks
 /// only at entries starting with either prefix does the same job.
 #[cfg(all(target_os = "linux", not(miri)))]
 pub fn env_for_each(f: impl FnMut(*const u8)) {
@@ -295,7 +295,7 @@ impl TlsSlot {
 // SAFETY: a TLS slot handle is an index into per-thread storage; sharing the
 // handle across threads is the entire point (each thread sees its own value).
 unsafe impl Send for TlsSlot {}
-// SAFETY: as above — get/set only touch calling-thread state.
+// SAFETY: as above; get/set only touch calling-thread state.
 unsafe impl Sync for TlsSlot {}
 
 /// Round `n` up to a multiple of power-of-two `align`.

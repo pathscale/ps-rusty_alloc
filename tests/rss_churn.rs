@@ -2,14 +2,14 @@
 //!
 //! Measured externally (FFAI, and reproduced by `bench/rss.sh`): rusty_alloc
 //! peaks ~18% above mimalloc on workloads that build a large population, drop
-//! it, and build another — while sitting at parity on grow-only workloads, and
+//! it, and build another; while sitting at parity on grow-only workloads, and
 //! at exact parity on speed. Purging was the first hypothesis and was REFUTED
 //! (it recovers ~2 MiB of ~10).
 //!
 //! If freed memory is not being HELD (purging would have reclaimed it) then it
 //! is not being REUSED: each round must be touching fresh pages. This prints
-//! the counters that would show that — pages carved fresh versus pages retired,
-//! and segments taken from the OS — across repeated identical rounds.
+//! the counters that would show that; pages carved fresh versus pages retired,
+//! and segments taken from the OS; across repeated identical rounds.
 //!
 //! Run with: cargo test -p rusty_alloc --test rss_churn -- --nocapture
 
@@ -66,7 +66,7 @@ fn cycling_rounds_should_not_carve_fresh_pages_every_round() {
 
     // The diagnostic claim: after the first round the working set exists, so
     // later rounds should carve FEW fresh pages. If d_fresh stays high every
-    // round, we are re-carving instead of reusing — which is the RSS gap.
+    // round, we are re-carving instead of reusing; which is the RSS gap.
     println!(
         "\nIf `d_fresh` stays high after round 0, spans are being re-carved \
          rather than reused - that is the RSS gap."

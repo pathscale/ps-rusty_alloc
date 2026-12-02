@@ -2,7 +2,7 @@
 //! `options.c`). Option INDICES are ABI: the enum matches the oracle v2.4.5
 //! ordering exactly, deprecated slots included.
 //!
-//! Env: `MIMALLOC_<NAME>` (compat) and `RUSTY_ALLOC_<NAME>` (ours) — e.g.
+//! Env: `MIMALLOC_<NAME>` (compat) and `RUSTY_ALLOC_<NAME>` (ours); e.g.
 //! `MIMALLOC_SHOW_STATS=1`, `MIMALLOC_PURGE_DELAY=0`. Parsed once on first
 //! option access. Values follow mimalloc: booleans accept 1/0/true/false/
 //! yes/no/on/off; sizes are plain integers (`_size` options are KiB).
@@ -25,8 +25,8 @@ use core::sync::atomic::AtomicI64;
 pub(crate) use core::sync::atomic::AtomicU64;
 // With `std` on a 32-bit target, threads are real and the shim's lock table is
 // the honest answer. Without it, the crate already serves `no_std` only on
-// single-threaded targets — that is what `lib.rs`'s `SingleThreadCell` rests on
-// — so paying `portable_atomic`'s lock table (measured at **4,288 bytes of
+// single-threaded targets; that is what `lib.rs`'s `SingleThreadCell` rests on
+//; so paying `portable_atomic`'s lock table (measured at **4,288 bytes of
 // BSS** in a shipped XIAO ESP32-S3 firmware, larger than the heap descriptor
 // the allocator starts with) buys atomicity nothing can observe. Two `u32`
 // halves cost 8 bytes and no lock. See `split64` below.
@@ -50,7 +50,7 @@ compile_error!(
 
 /// A 64-bit atomic as two `AtomicU32` halves, for single-threaded `no_std`.
 ///
-/// **Sound only because the crate is single-threaded wherever it is used** —
+/// **Sound only because the crate is single-threaded wherever it is used**;
 /// the same standing assumption as `lib.rs`'s `SingleThreadCell`, `prim::fixed`'s
 /// constant thread id, and its never-contended spin lock. A `no_std` build on a
 /// target that grows threads must revisit all four together. Nothing here is
@@ -65,11 +65,11 @@ compile_error!(
 /// faithful to forward it to. Forwarding is also a panic: `AtomicU32::load`
 /// rejects `Release`/`AcqRel` and `store` rejects `Acquire`/`AcqRel`, so the
 /// `compare_exchange(.., AcqRel, ..)` that `set_default` performs would abort
-/// the firmware. Loads use `Acquire` and stores `Release` — valid for every
+/// the firmware. Loads use `Acquire` and stores `Release`; valid for every
 /// caller, and stronger than a single-threaded target can observe.
 // `test` in the cfg so the module COMPILES AND ITS TEST RUNS on the host. Gated
 // only on the target that uses it, the test below would never execute anywhere
-// CI or a developer runs — and a test that cannot run is worse than no test,
+// CI or a developer runs; and a test that cannot run is worse than no test,
 // because it looks like coverage.
 #[cfg(any(not(target_has_atomic = "64"), test))]
 pub(crate) mod split64 {
@@ -161,7 +161,7 @@ pub(crate) mod split64 {
             let v = AtomicI64::new(i64::MIN);
             v.store(-1, Ordering::Release);
             assert_eq!(v.load(Ordering::Acquire), -1);
-            // `set_default`'s ordering pair — the one that would abort.
+            // `set_default`'s ordering pair; the one that would abort.
             assert_eq!(
                 v.compare_exchange(-1, 7, Ordering::AcqRel, Ordering::Acquire),
                 Ok(-1)
@@ -187,7 +187,7 @@ pub const OPTION_COUNT: usize = 38;
 pub const ABANDONED_PAGE_PURGE: usize = 12;
 const _: () = assert!(ABANDONED_PAGE_PURGE < OPTION_COUNT);
 
-/// Index of `generic_collect` in [`OPTION_NAMES`] — how many trips of the
+/// Index of `generic_collect` in [`OPTION_NAMES`]; how many trips of the
 /// allocator's generic (slow) path go by between automatic collects.
 ///
 /// Named because it is the one option the allocator reads on its own hot-ish
@@ -201,7 +201,7 @@ const _: () = assert!(GENERIC_COLLECT < OPTION_COUNT);
 ///
 /// Upstream's 10,000 is tuned for a segment of 512 slices, where one cached
 /// page per size class is 14 % of the segment and waiting is free. At the small
-/// profile a segment holds 16, so ~24 classes is every slice there is — and the
+/// profile a segment holds 16, so ~24 classes is every slice there is; and the
 /// P4d stress battery makes only ~649 generic trips in TOTAL, so a 10,000-trip
 /// timer never fires at all before the heap has starved.
 ///
@@ -210,7 +210,7 @@ const _: () = assert!(GENERIC_COLLECT < OPTION_COUNT);
 /// trip, so a sole empty page ages out after ~16 rather than waiting for a
 /// sweep. Implementing it means tracking a retired-bin range on the heap, and
 /// `alloc::retire_or_abort` is deliberately written to decide keep-one-warm
-/// from the PAGE's own links precisely so it never has to resolve the heap —
+/// from the PAGE's own links precisely so it never has to resolve the heap;
 /// a measured optimisation. Since `collect` now reclaims a bin's last page,
 /// a short sweep period buys the same ageing without touching that path.
 /// Upstream's per-page countdown stays unimplemented and is recorded in
@@ -219,7 +219,7 @@ const _: () = assert!(GENERIC_COLLECT < OPTION_COUNT);
 /// A sweep returns an empty page to its segment; the next allocation of that
 /// class then carves and extends a fresh one. In a tight alloc/free loop that
 /// keeps one block live, the page IS empty at every sweep, so a short period
-/// turns into steady page churn — measured on a host at exactly
+/// turns into steady page churn; measured on a host at exactly
 /// `100_000 / 512 = 195` carve-and-retire cycles per 100,000 allocations on
 /// the `direct[]` route (`size <= SMALL_SIZE_MAX`), against **zero** on the
 /// bin route just above it. That is the visible half of the 512-byte step the
@@ -229,7 +229,7 @@ const _: () = assert!(GENERIC_COLLECT < OPTION_COUNT);
 /// Which way to err is workload-dependent and neither answer is free. Short
 /// sweeps cost page churn; long ones cost capacity, which is the defect the
 /// 512 exists to prevent. **Do not raise it because a benchmark that keeps one
-/// block live got faster** — that workload cannot decay.
+/// block live got faster**; that workload cannot decay.
 ///
 /// Shipped geometry: upstream's 10,000.
 #[cfg(not(ra_small_profile))]
@@ -238,8 +238,8 @@ pub const GENERIC_COLLECT_DEFAULT: i64 = 10_000;
 ///
 /// **The cfg exists because this doc used to tell a firmware to "change the
 /// default it is built with" and there was no way to.** `options::set` is a
-/// no-op under `crate::ONE_REGION` — options are compile-time constants there,
-/// which is what lets the whole option table leave a firmware image — so a
+/// no-op under `crate::ONE_REGION`; options are compile-time constants there,
+/// which is what lets the whole option table leave a firmware image; so a
 /// bare-metal consumer could neither set it at run time nor override the
 /// built-in. Now it can, and the value is still a constant the linker folds.
 #[cfg(ra_small_profile)]
@@ -308,7 +308,7 @@ const DEFAULTS: [i64; OPTION_COUNT] = [
     0,  // reserve_os_memory (KiB)
     // abandoned_page_purge defaults ON (upstream does the same). An abandoned
     // segment has no owner to reuse its pages, so holding them resident buys
-    // nothing and costs 32 MiB a time — the RSS tail measured against mimalloc.
+    // nothing and costs 32 MiB a time; the RSS tail measured against mimalloc.
     0,         // deprecated_segment_cache
     0,         // deprecated_page_reset
     1,         // abandoned_page_purge(1)
@@ -342,7 +342,7 @@ const DEFAULTS: [i64; OPTION_COUNT] = [
 static VALUES: [AtomicI64; OPTION_COUNT] = [const { AtomicI64::new(i64::MIN) }; OPTION_COUNT];
 static ENV_PARSED: AtomicBool = AtomicBool::new(false);
 
-/// Parse the environment once. The common case — every call after the first —
+/// Parse the environment once. The common case; every call after the first;
 /// is one plain load and a branch, inlined into the caller.
 ///
 /// This used to be the `swap` below on EVERY call: a locked read-modify-write
@@ -365,7 +365,7 @@ fn ensure_init_slow() {
         return;
     }
     // A firmware has no environment, no owned strings and no formatter, so
-    // without `std` every option keeps its compiled-in default — the whole of
+    // without `std` every option keeps its compiled-in default; the whole of
     // the no_std option story (P3 of `docs/plans/small-metal.md`, §2.5). This
     // is deletion, not a port: there is nothing to read, so the environment
     // pass does not exist rather than existing and returning nothing.
@@ -374,12 +374,12 @@ fn ensure_init_slow() {
     }
     // ...and neither has `wasm32-unknown-unknown`. `std::env::var` there is a
     // stub that always fails, so the pass used to format 76 strings, allocate
-    // 76 `String`s and read an environment that cannot exist — on every
+    // 76 `String`s and read an environment that cannot exist; on every
     // startup, to find nothing. It also dragged `core::fmt`,
     // `alloc::fmt::format` and `str::to_uppercase` into a module that
     // otherwise needs none of them: `options::get` was the LARGEST function in
     // a wasm build at 3,708 bytes, ahead of anything in the allocator proper.
-    // Same deletion as the `no_std` arm above, for the same reason — there is
+    // Same deletion as the `no_std` arm above, for the same reason; there is
     // nothing to read. (The pass owns no memory any more, see `env`, but the
     // wasm size ratchet is kept exactly where it was by leaving it out.)
     //
@@ -400,12 +400,12 @@ fn ensure_init_slow() {
 /// allocations through the global allocator on the first allocation of every
 /// process**, measured from a consumer behind a counting `GlobalAlloc`
 /// (`docs/plans/youslowbro.md` §4), where mimalloc makes none. Each one landed
-/// in the heap that was still being set up — allocator re-entrancy during
-/// initialisation — and every short CLI run paid all of them.
+/// in the heap that was still being set up; allocator re-entrancy during
+/// initialisation; and every short CLI run paid all of them.
 ///
 /// Now the key is built by hand in a stack buffer sized by the table, the
-/// value lands in a second stack buffer through `prim::getenv` — the raw
-/// `getenv` / `GetEnvironmentVariableA` that upstream's prim calls — and the
+/// value lands in a second stack buffer through `prim::getenv`; the raw
+/// `getenv` / `GetEnvironmentVariableA` that upstream's prim calls; and the
 /// parse reads the bytes in place. Zero allocations, and
 /// `crates/rusty_alloc_api/tests/reentrancy.rs` fails if one comes back.
 #[cfg(all(unix, not(miri)))]
@@ -542,7 +542,7 @@ mod env {
     }
 
     /// The value after `NAME=` when `rest` is exactly the uppercased `name`
-    /// followed by `=` — `getenv`'s case-sensitive match.
+    /// followed by `=`; `getenv`'s case-sensitive match.
     ///
     /// # Safety
     /// `rest` NUL-terminated.
@@ -674,8 +674,8 @@ mod env {
         #[test]
         fn lookup_reads_the_process_environment_in_place() {
             // SAFETY: this test is the only writer of these names, and the
-            // one reader of the environment in this process — the one-shot
-            // option pass — ran when the harness made its first allocation.
+            // one reader of the environment in this process; the one-shot
+            // option pass; ran when the harness made its first allocation.
             unsafe {
                 std::env::set_var("RUSTY_ALLOC_TEST_PROBE", " 42 ");
                 std::env::set_var("RUSTY_ALLOC_TEST_LONG_PROBE", "x".repeat(VALUE_CAP));
@@ -695,8 +695,8 @@ mod env {
 ///
 /// On a one-region (bare-metal) build this is the compiled-in default, folded
 /// at each call site: there is no environment to read and [`set`] is a no-op
-/// there, so the 38-entry table of 64-bit atomics — 304 bytes of `.data`,
-/// paid once in flash and once in RAM that the linker takes from the stack —
+/// there, so the 38-entry table of 64-bit atomics; 304 bytes of `.data`,
+/// paid once in flash and once in RAM that the linker takes from the stack;
 /// and the split-word atomics that emulate it on a 32-bit chip have no
 /// reader left and leave the image (`firmware-what-is-left.md` §3).
 pub fn get(option: usize) -> i64 {
@@ -798,7 +798,7 @@ ra_thread_local! {
 }
 
 /// Re-arms one of the in-hook flags above on scope exit, so a hook that
-/// returns early — or unwinds, in a debug build — still clears its guard.
+/// returns early; or unwinds, in a debug build; still clears its guard.
 struct HookExit(fn());
 
 impl Drop for HookExit {
@@ -858,7 +858,7 @@ pub fn register_deferred_free(f: Option<DeferredFreeFun>, arg: *mut c_void) {
 
 /// Route a message to the registered output hook, else stderr.
 ///
-/// Takes `&str` and needs no allocation, so this SEAM survives `no_std` — a
+/// Takes `&str` and needs no allocation, so this SEAM survives `no_std`; a
 /// firmware that registers an output hook still gets the allocator's messages
 /// over its serial log. The *stderr fallback* is `std::io` with `std`, a raw
 /// `write(2)` on unix without it, and absent on a target with no OS; the
@@ -955,7 +955,7 @@ pub fn deferred_registered() -> bool {
 pub fn deferred_free(force: bool) {
     // Peek at the FUNCTION pointer alone first. `mi_register_deferred_free` is
     // unregistered in nearly every process, and this runs on every slow-path
-    // allocation — loading the argument pointer too, only to discard it when
+    // allocation; loading the argument pointer too, only to discard it when
     // there is no hook, is an atomic load spent on nothing.
     if DEFERRED_FUN.load_fun().is_null() {
         return;
@@ -973,7 +973,7 @@ pub fn deferred_free(force: bool) {
 ///
 /// The re-entry guard lives HERE, not in `deferred_free`, and that is the
 /// point of it. In a cdylib `IN_DEFERRED` is a general-dynamic thread-local,
-/// so reading it is a call to `__tls_get_addr` — and LLVM treats that address
+/// so reading it is a call to `__tls_get_addr`; and LLVM treats that address
 /// computation as free to hoist, so with the guard inline it ran ABOVE the
 /// null test of the hook pointer: **12 Ir in `__tls_get_addr` on every
 /// slow-path allocation**, for a hook no process had registered (callgrind,

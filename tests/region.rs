@@ -2,9 +2,9 @@
 //!
 //! The fixed backend registers exactly one region per process, and the unit
 //! tests in `prim::fixed` already own that registration. This file is a
-//! separate test binary, so `give` can succeed here and the outcome — the
+//! separate test binary, so `give` can succeed here and the outcome; the
 //! usable bytes it returns, the refusal of a second call, the refusal of a
-//! second region — is asserted rather than order-dependent.
+//! second region; is asserted rather than order-dependent.
 //!
 //! On the host the fixed backend is inert (the OS backend serves the
 //! allocator), so registering a region here changes nothing else. Small
@@ -17,7 +17,7 @@ use rusty_alloc::prim::fixed::{
 };
 
 /// Three whole segments, whatever the geometry. At the default small profile
-/// this IS the report's case — a 220 KiB budget trimmed to 196,608 — and
+/// this IS the report's case; a 220 KiB budget trimmed to 196,608; and
 /// `--cfg ra_segment_size` moves it without making the test vacuous.
 const N: usize = region_for(3 * rusty_alloc::types::SEGMENT_SIZE);
 

@@ -132,14 +132,14 @@ pub(super) unsafe fn commit(ptr_: *mut u8, size: usize) -> Result<bool, PrimErro
 pub(super) unsafe fn decommit(ptr_: *mut u8, size: usize) -> Result<bool, PrimError> {
     // DARWIN IS NOT LINUX HERE. `MADV_DONTNEED` is only advisory for PRIVATE
     // ANONYMOUS memory on macOS/BSD: it neither frees the physical pages nor
-    // zeroes them. Using it there breaks decommit in both directions —
+    // zeroes them. Using it there breaks decommit in both directions;
     //
     //   * the pages stay RESIDENT, so purge never actually returns memory to
     //     the OS and RSS only ever grows in a long-running process (this is the
     //     abandonment path, which is on by default, so it was live);
     //   * and the range keeps its old CONTENTS, violating the documented
-    //     "contents are lost" contract. Nothing trusts that yet — `free_is_zero`
-    //     is conservatively cleared on purge — but it is a landmine for anything
+    //     "contents are lost" contract. Nothing trusts that yet; `free_is_zero`
+    //     is conservatively cleared on purge; but it is a landmine for anything
     //     that later does.
     //
     // Re-mapping is the portable-on-Darwin decommit: MAP_FIXED over a range we
@@ -172,7 +172,7 @@ pub(super) unsafe fn decommit(ptr_: *mut u8, size: usize) -> Result<bool, PrimEr
     #[cfg(not(target_vendor = "apple"))]
     {
         // SAFETY: caller guarantees the range lies in a live mapping; DONTNEED
-        // drops the pages, next touch faults in zeros — stays accessible.
+        // drops the pages, next touch faults in zeros; stays accessible.
         let r = unsafe { libc::madvise(ptr_.cast(), size, libc::MADV_DONTNEED) };
         if r == 0 { Ok(false) } else { Err(errno()) }
     }
@@ -237,7 +237,7 @@ pub(super) fn range_is_reserved(ptr: *const u8, size: usize) -> bool {
 
 /// `vm_region_basic_info_64` from `<mach/vm_region.h>`, which `libc` does not
 /// carry. The header declares it under `#pragma pack(4)`, so `offset` sits at
-/// byte 20 rather than 24 and the whole is 36 bytes — the size the kernel is
+/// byte 20 rather than 24 and the whole is 36 bytes; the size the kernel is
 /// told it may write, through `VM_REGION_BASIC_INFO_COUNT_64` below.
 #[cfg(target_vendor = "apple")]
 #[repr(C, packed(4))]
@@ -262,7 +262,7 @@ const _: () = assert!(core::mem::size_of::<VmRegionBasicInfo64>() == 36);
 /// `mincore` succeeds on unmapped ranges, so an unmapped arena was accepted
 /// (`oh_f05_manage_os_memory_unmapped_is_err`, the first macOS CI run). The
 /// Mach region query is the Apple equivalent of the `VirtualQuery` walk on
-/// Windows — and it adds one rule neither other platform needs: every 64-bit
+/// Windows; and it adds one rule neither other platform needs: every 64-bit
 /// Apple process maps `__PAGEZERO` over the low 4 GiB with a MAXIMUM
 /// protection of none, so "mapped" alone accepts `0x8` as an arena base
 /// (`oh_f05_manage_os_memory_garbage_base_is_err`). A region that can never be

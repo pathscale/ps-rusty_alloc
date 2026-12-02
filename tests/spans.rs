@@ -14,18 +14,18 @@ fn span_lifecycle_and_realloc() {
     // 16-slice large span at the shipped 32 MiB segment and a HUGE block at a
     // 64 KiB one (P2, `docs/plans/small-metal.md`), so a literal silently
     // stops testing the large path the moment the geometry moves. `L` is one
-    // slice past a medium page — large by definition — and `L2` is twice that,
+    // slice past a medium page; large by definition; and `L2` is twice that,
     // both comfortably inside `LARGE_OBJ_SIZE_MAX` at either geometry.
     use rusty_alloc::segment::USABLE_SLICES;
     use rusty_alloc::types::SEGMENT_SLICE_SIZE;
     // Two slices is past MEDIUM_OBJ_SIZE_MAX at every geometry this crate
     // builds, so `l` is a large SPAN; `l2` doubles it and both stay well
     // inside `USABLE_SLICES` (511 at the shipped geometry, 7 at the small
-    // profile — which is what a fixed `2 MiB` overshot).
+    // profile; which is what a fixed `2 MiB` overshot).
     let l: usize = SEGMENT_SLICE_SIZE * 2;
     let l2: usize = SEGMENT_SLICE_SIZE * 4;
     // A span filling a large FRACTION of a segment, for the coalescing check
-    // below — the point is "most of one segment", not "12 MiB".
+    // below; the point is "most of one segment", not "12 MiB".
     let big_span: usize = SEGMENT_SLICE_SIZE * (USABLE_SLICES * 3 / 8);
 
     // --- Large path basics -------------------------------------------------
@@ -62,7 +62,7 @@ fn span_lifecycle_and_realloc() {
     let s3 = stats();
     assert_eq!(
         s3.segments, s2.segments,
-        "reclaimed span not reused — new segment allocated"
+        "reclaimed span not reused; new segment allocated"
     );
     // SAFETY: live block.
     unsafe { free(q) };
@@ -115,7 +115,7 @@ fn span_lifecycle_and_realloc() {
     let s7 = stats();
     assert_eq!(
         s7.segments, s6.segments,
-        "coalescing failed — the large span needed a new segment"
+        "coalescing failed; the large span needed a new segment"
     );
     // SAFETY: live block.
     unsafe { free(big) };
@@ -132,7 +132,7 @@ fn span_lifecycle_and_realloc() {
         assert_eq!(r2, r, "grow-within-usable must stay in place");
         // The counter is the SECONDARY witness; pointer identity above is the
         // behaviour callers depend on. Debug-only because `realloc_in_place` is
-        // now a `#[cfg(debug_assertions)]` counter (see `alloc::stat_realloc` —
+        // now a `#[cfg(debug_assertions)]` counter (see `alloc::stat_realloc`;
         // it was costing the release realloc path a full heap resolution just
         // to bump a diagnostic). In release it stays 0, so assert only in debug.
         #[cfg(debug_assertions)]
@@ -161,8 +161,8 @@ fn span_lifecycle_and_realloc() {
     assert!(rusty_alloc::alloc::is_in_heap_region(m));
     let stack_local = 0u8;
     // The NEGATIVE direction needs an exact map. The small profile's range
-    // table (P2, `docs/plans/small-metal.md`) is chip-sized — 64 entries, 1 KiB
-    // of BSS against the bitmap's 1 MiB — and this battery manages orders of
+    // table (P2, `docs/plans/small-metal.md`) is chip-sized; 64 entries, 1 KiB
+    // of BSS against the bitmap's 1 MiB; and this battery manages orders of
     // magnitude more segments than any chip, so it overflows and `contains`
     // degrades PERMISSIVELY on purpose: over-reporting costs a diagnostic,
     // under-reporting would abort legitimate frees through the `debug_checks`
@@ -189,6 +189,6 @@ fn span_lifecycle_and_realloc() {
     );
 }
 
-// NOTE: exactly one #[test] lives in this file on purpose — the counter
+// NOTE: exactly one #[test] lives in this file on purpose; the counter
 // asserts above need a process where no other test races the global heap.
 // The realloc storm lives in alloc_core.rs with the other parallel-safe tests.

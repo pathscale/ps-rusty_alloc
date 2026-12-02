@@ -121,7 +121,7 @@ fn purge_returns_memory() {
     for _ in 0..24 {
         // A span big enough to purge: `span_free` only purges spans of
         // >= MEDIUM_PAGE_SLICES. Derived, because "600 KiB" encodes the
-        // shipped geometry — under a different one it can land past
+        // shipped geometry; under a different one it can land past
         // LARGE_OBJ_SIZE_MAX and become a huge segment, which is released
         // rather than purged.
         let span = rusty_alloc::types::SEGMENT_SLICE_SIZE * rusty_alloc::types::MEDIUM_PAGE_SLICES

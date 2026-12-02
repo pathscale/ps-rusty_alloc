@@ -3,8 +3,8 @@
 //! The geometry is the ABI-visible contract (`mi_good_size` G2-pins it against
 //! the oracle): words 1..=8 get exact byte-multiples-of-8 bins; above that,
 //! four bins per power of two (25% worst-case / 12.5% mean internal
-//! fragmentation — consecutive bins step by at most 5/4).
-//! Bin NUMBERING is internal and need not match upstream — only the
+//! fragmentation; consecutive bins step by at most 5/4).
+//! Bin NUMBERING is internal and need not match upstream; only the
 //! size→good_size mapping must (verified by the differential gate).
 
 use crate::types::{BIN_FULL, BIN_HUGE, INTPTR_SIZE, MEDIUM_OBJ_SIZE_MAX, wsize_from_size};
@@ -85,14 +85,14 @@ pub fn good_size(size: usize) -> usize {
 /// Is `x` a multiple of `align`, without a `div`?
 ///
 /// `usize::is_multiple_of` on a RUNTIME divisor is a modulo, and a modulo is a
-/// `div` — 20-40 cycles, not pipelined. Alignment is a power of two by the C
+/// `div`; 20-40 cycles, not pipelined. Alignment is a power of two by the C
 /// contract, and the aligned-allocation path already relies on that a few lines
 /// away (`& !(align - 1)` appears twice in `malloc_aligned_at_slow`), so the
 /// test is a mask.
 ///
 /// The power-of-two check is kept rather than assumed, and it makes the
 /// function total: a caller that passes a non-power-of-two gets `false`, which
-/// is the CONSERVATIVE answer at every call site — each one falls back to the
+/// is the CONSERVATIVE answer at every call site; each one falls back to the
 /// general path rather than taking an in-place or same-bin shortcut. A mask
 /// alone would be unsound there (`4 & (3-1) == 0` says "aligned to 3").
 ///
@@ -107,7 +107,7 @@ pub fn is_aligned_to(x: usize, align: usize) -> bool {
     // emitted it as a 20-instruction SWAR bit count inside
     // `realloc_aligned_at` (measured 2026-09-16). `align & (align - 1) == 0`
     // is the same predicate in three instructions, and `align != 0` keeps
-    // zero out — `0 & MAX == 0` would otherwise admit it (OH-rusty_alloc-5).
+    // zero out; `0 & MAX == 0` would otherwise admit it (OH-rusty_alloc-5).
     let m = align.wrapping_sub(1);
     align != 0 && align & m == 0 && x & m == 0
 }
@@ -138,7 +138,7 @@ pub(crate) fn aligned_at_from(base: usize, offset: usize, align: usize) -> Optio
 /// `odd >> 1`: 1 -> 0, 3 -> 1, 5 -> 2, 7 -> 3.
 ///
 /// Derived, never transcribed. The `odd == 1` entry is exactly `2^32`, so the
-/// same multiply-high returns `m` unchanged and needs no special case — which
+/// same multiply-high returns `m` unchanged and needs no special case; which
 /// is what makes the lookup branchless.
 pub(crate) const RECIP32: [u64; 4] = [recip32(1), recip32(3), recip32(5), recip32(7)];
 
@@ -148,7 +148,7 @@ const fn recip32(d: u64) -> u64 {
 
 /// `n / bsize` for any `bsize` that is a bin's block size, WITHOUT a `div`.
 ///
-/// A division by a runtime value is a real `div` — 20-40 cycles and not
+/// A division by a runtime value is a real `div`; 20-40 cycles and not
 /// pipelined. This removes it using a fact about this allocator's bin
 /// geometry: **every bin size is `odd << k` with `odd` in {1, 3, 5, 7}**.
 /// Bins 1..=8 are `bin * 8`, and above that `bin_size` is
@@ -158,19 +158,19 @@ const fn recip32(d: u64) -> u64 {
 ///
 /// **Branchless, by table rather than by `match`.** A four-arm match was the
 /// first form, and it cost a three-way compare tree plus THREE `movabs; mul;
-/// shr` magic multiplies — one per arm, so nine of those instructions were
+/// shr` magic multiplies; one per arm, so nine of those instructions were
 /// dead on any given call, in both `free_general` and `usable_size_slow`.
 /// Indexing `RECIP32` by the odd part costs one load and keeps one multiply.
 ///
 /// Unlike the modular-inverse trick ([`exact_div_by_block_size`],
-/// `odd_mod_inverse`), this is correct for an arbitrary dividend — it does not
-/// require `n` to be a multiple of `bsize` — which is what makes it usable on
+/// `odd_mod_inverse`), this is correct for an arbitrary dividend; it does not
+/// require `n` to be a multiple of `bsize`; which is what makes it usable on
 /// the interior pointers `unalign` and `usable_size` are handed.
 ///
 /// # Bounds
 /// The reciprocals are 32-bit, so the identity holds for `n >> k` below 2^30
 /// (the tightest arm, `odd == 5`, is exact to 2^30; the others reach further).
-/// Every caller is bounded by page geometry — the largest dividend any of them
+/// Every caller is bounded by page geometry; the largest dividend any of them
 /// can present is one page payload, `MEDIUM_PAGE_SLICES * SEGMENT_SLICE_SIZE`
 /// = 2^19, and `k >= 3` shrinks it further. Debug builds assert it.
 #[inline(always)]
@@ -197,7 +197,7 @@ pub(crate) fn div_by_block_size(n: usize, bsize: usize) -> usize {
 /// single `imul` with no high half and no shift.
 ///
 /// The four inverses are derived at compile time from `odd_mod_inverse`, not
-/// transcribed — a mistyped digit here would produce plausible garbage rather
+/// transcribed; a mistyped digit here would produce plausible garbage rather
 /// than a compile error.
 ///
 /// # Correctness
@@ -230,8 +230,8 @@ pub(crate) fn exact_div_by_block_size(n: usize, bsize: usize) -> usize {
     }
 }
 
-/// `max(1, 4096 / bin_size(bin))` for every bin — `page_extend`'s batch size,
-/// resolved at compile time. **Measured and NOT adopted** — see the refutation
+/// `max(1, 4096 / bin_size(bin))` for every bin; `page_extend`'s batch size,
+/// resolved at compile time. **Measured and NOT adopted**; see the refutation
 /// at the `let take` line in `page::page_extend`. Kept because the measurement
 /// is worth more than the deletion: it is the table anyone will reach for.
 ///
@@ -265,7 +265,7 @@ mod tests {
         // Spot values from the mimalloc paper / types.h (G2 pins the full range
         // against the oracle binary; these catch formula regressions offline).
         //
-        // Every entry here must be BIN geometry — pure arithmetic, identical on
+        // Every entry here must be BIN geometry; pure arithmetic, identical on
         // every target. Sizes above MEDIUM_OBJ_SIZE_MAX are page-rounded and so
         // depend on the runtime page size; they belong in
         // `good_size_above_binned_range_is_page_rounded`, not in this table.
@@ -297,7 +297,7 @@ mod tests {
             // different geometry (P2, `docs/plans/small-metal.md`) the
             // largest rows here move out of the binned range and stop being
             // oracle facts. Filtering keeps every row the two geometries
-            // share instead of disabling the whole fixture — and the
+            // share instead of disabling the whole fixture; and the
             // page-rounded half is already covered, as a PROPERTY rather
             // than a literal, by `good_size_above_binned_range_is_page_rounded`
             // below.
@@ -311,7 +311,7 @@ mod tests {
     #[test]
     fn good_size_above_binned_range_is_page_rounded() {
         // Above MEDIUM_OBJ_SIZE_MAX, good_size rounds to whole OS pages, so the
-        // expected value is a function of the RUNTIME page size — 4 KiB on
+        // expected value is a function of the RUNTIME page size; 4 KiB on
         // x86-64 Linux/Windows, but 16 KiB on Apple Silicon (and on any
         // CONFIG_ARM64_16K_PAGES kernel). Assert the property, never a literal:
         // a hardcoded 4 KiB expectation here fails on aarch64-apple-darwin.
@@ -355,7 +355,7 @@ mod div_helper_tests {
     /// is worth pinning independently of that: if a future bin geometry produced
     /// an odd factor outside {1,3,5,7}, the branchless `RECIP32` lookup would
     /// silently index the wrong reciprocal and return a wrong quotient rather
-    /// than diverge — which is exactly what this test exists to prevent.
+    /// than diverge; which is exactly what this test exists to prevent.
     /// (Debug builds also assert it at the call.)
     #[test]
     fn every_bin_size_has_odd_part_in_1_3_5_7() {
@@ -417,7 +417,7 @@ mod exact_div_tests {
     }
 
     /// The two forms agree wherever the exact one is legal, and the general
-    /// one keeps working where it is not — the distinction the doc claims.
+    /// one keeps working where it is not; the distinction the doc claims.
     #[test]
     fn general_form_agrees_on_multiples_and_survives_non_multiples() {
         for bin in 1..=40usize {

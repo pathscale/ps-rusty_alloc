@@ -1,14 +1,14 @@
 //! Adversarial tests: the free-list corruption mitigations must actually FIRE.
 //!
 //! Every other test in this crate asks whether the allocator WORKS. These ask
-//! whether it RESISTS — they corrupt heap metadata the way an overflow or a
+//! whether it RESISTS; they corrupt heap metadata the way an overflow or a
 //! use-after-free write does, and require the allocator to die rather than be
 //! steered. That is a different question, and until this file existed nobody
 //! had asked it: the four tests in `secure.rs` all write strictly INSIDE
 //! legitimately-allocated blocks, so every mitigation in the crate was
 //! verified for function and never once observed to fire.
 //!
-//! A mitigation nobody has watched work is a claim, not a defence — and it is
+//! A mitigation nobody has watched work is a claim, not a defence; and it is
 //! how mitigations rot silently, because a refactor that disables one keeps
 //! the whole suite green.
 //!
@@ -25,14 +25,14 @@
 //! 2. **The attack has to actually reach the free list.** A free goes onto the
 //!    page's `local_free`, which is only folded into the `free` list the
 //!    allocator serves from once `free` runs dry. Corrupting 32 blocks after
-//!    32 allocations poisons a list that is never walked — the page still has
-//!    ~992 pristine blocks to hand out — and the child sails through reporting
+//!    32 allocations poisons a list that is never walked; the page still has
+//!    ~992 pristine blocks to hand out; and the child sails through reporting
 //!    a survival that tested nothing. Hence the page-exhausting drain, and the
 //!    `reused` counter that makes a vacuous run visible instead of green.
 //!
 //! 3. **A DEBUG build has its own net that reaches the same abort.** Rust's
 //!    misaligned-pointer check fires on a garbage link before our check would,
-//!    aborting identically — so `garbage_link_aborts` passes in debug even
+//!    aborting identically; so `garbage_link_aborts` passes in debug even
 //!    with our mitigation disabled, and is only DISCRIMINATING in release.
 //!    `aligned_out_of_segment_link_aborts` exists to close that hole: it keeps
 //!    the decoded pointer perfectly aligned, so no alignment net anywhere can
@@ -62,7 +62,7 @@ const SZ: usize = 64;
 /// Build a genuine free list and leave the freed blocks poisonable.
 ///
 /// Freeing every OTHER block is deliberate: freeing all of them would leave
-/// whole pages empty, and an empty page is retired and re-initialised — which
+/// whole pages empty, and an empty page is retired and re-initialised; which
 /// would quietly discard the corruption before it could ever be read back.
 fn build_poisonable_free_list(ps: &mut [*mut u8; N]) {
     for p in ps.iter_mut() {
@@ -80,7 +80,7 @@ fn build_poisonable_free_list(ps: &mut [*mut u8; N]) {
 fn drain_and_report(ps: &[*mut u8; N]) -> ! {
     // `reused` is the honest-instrument half: it counts allocations that came
     // back at a corrupted block's address. A survival with reused == 0 means
-    // the attack never reached the free list and the run proved NOTHING — a
+    // the attack never reached the free list and the run proved NOTHING; a
     // distinction "did the child die?" cannot make, and the exact way a
     // security test rots into a vacuous pass.
     let mut reused = 0usize;
@@ -95,7 +95,7 @@ fn drain_and_report(ps: &[*mut u8; N]) -> ! {
     std::process::exit(0);
 }
 
-/// Scenario A — the blunt attack: overwrite the link with overflow filler.
+/// Scenario A; the blunt attack: overwrite the link with overflow filler.
 fn child_garbage_link() -> ! {
     let mut ps = [core::ptr::null_mut::<u8>(); N];
     build_poisonable_free_list(&mut ps);
@@ -107,7 +107,7 @@ fn child_garbage_link() -> ! {
     // filler ('A' repeated), trimmed to 16-alignment because an attacker's
     // target always is.
     for i in (0..N).step_by(2) {
-        // SAFETY: deliberately writing to freed memory — the attack being
+        // SAFETY: deliberately writing to freed memory; the attack being
         // simulated, and the point of the test. The memory is still mapped
         // (the page is live and holds the free list), so this reaches the
         // allocator's metadata rather than an unmapped address.
@@ -116,27 +116,27 @@ fn child_garbage_link() -> ! {
     drain_and_report(&ps);
 }
 
-/// Scenario B — the precise attack, and the one that isolates the segment
+/// Scenario B; the precise attack, and the one that isolates the segment
 /// bound.
 ///
 /// Rather than replacing the link, flip a HIGH bit of the value already there.
 /// Decode is `(enc ^ k0) - k1`, so flipping bit 44 of `enc` moves the decoded
-/// address by exactly 2^44 (16 TiB) and leaves the low bits — and therefore
-/// the ALIGNMENT — untouched. The result is a perfectly aligned pointer far
+/// address by exactly 2^44 (16 TiB) and leaves the low bits; and therefore
+/// the ALIGNMENT; untouched. The result is a perfectly aligned pointer far
 /// outside the segment.
 ///
 /// That matters because it defeats every alignment-based defence at once: our
 /// own old alignment-only check, and Rust's debug misaligned-pointer check
 /// that otherwise masks scenario A in debug builds. Only the segment bound
 /// stops it. It also needs no knowledge of the per-page keys, which is the
-/// realistic threat model — an attacker who can write, but cannot read, the
+/// realistic threat model; an attacker who can write, but cannot read, the
 /// encoding keys.
 fn child_aligned_out_of_segment_link() -> ! {
     let mut ps = [core::ptr::null_mut::<u8>(); N];
     build_poisonable_free_list(&mut ps);
 
     for i in (0..N).step_by(2) {
-        // SAFETY: as above — a deliberate write to freed-but-mapped memory.
+        // SAFETY: as above; a deliberate write to freed-but-mapped memory.
         unsafe {
             let slot = ps[i].cast::<usize>();
             slot.write(slot.read() ^ (1usize << 44));
@@ -153,7 +153,7 @@ fn assert_child_aborts(scenario: &str) {
         .arg("--test-threads=1")
         // Without this libtest CAPTURES the child's stdout, and the child ends
         // in `process::exit`, which never gives libtest the chance to reprint
-        // it — so the "I survived" marker vanishes and a survival reads as a
+        // it; so the "I survived" marker vanishes and a survival reads as a
         // silent clean exit. Same class of instrument bug as the
         // stdout/stderr one recorded in `foreign_free.rs`: the reporting
         // channel was wrong, not the code under test.
@@ -170,7 +170,7 @@ fn assert_child_aborts(scenario: &str) {
     assert!(
         !combined.contains(SURVIVED),
         "[{scenario}] the child walked a POISONED free list to completion. \
-         Every corrupted link was accepted and handed out as an allocation — \
+         Every corrupted link was accepted and handed out as an allocation; \
          the free-list hijack primitive is live.\n{combined}"
     );
     assert!(
@@ -188,7 +188,7 @@ fn assert_child_aborts(scenario: &str) {
             Some(SIGABRT),
             "[{scenario}] the child died, but NOT on the corruption check. \
              SIGSEGV here means the allocator decoded the attacker's bytes \
-             into a pointer and followed it — the mitigation did not fire, and \
+             into a pointer and followed it; the mitigation did not fire, and \
              'the child died' would otherwise have been read as a pass.\n\
              {combined}"
         );
@@ -199,14 +199,14 @@ fn assert_child_aborts(scenario: &str) {
 ///
 /// `linkcheck` counts: it applies the SAME bound to an unencoded link, so both
 /// attacks below must still be stopped by it. That arm is the whole point of
-/// the experiment — a build with the bound and no encoding should still refuse
+/// the experiment; a build with the bound and no encoding should still refuse
 /// an out-of-segment target, and if it does not, the feature is worthless.
 fn mitigation_present() -> bool {
     // `blockmap` counts too, and by a completely different route: it does not
     // check the link at all, it checks the BLOCK the link led to. A poisoned
     // link produces an address whose computed block index is nowhere near the
     // page, so the map rejects it on the bound. Worth asserting because it
-    // means the two defences are independent — either alone must stop this.
+    // means the two defences are independent; either alone must stop this.
     if cfg!(any(
         feature = "secure",
         feature = "linkcheck",

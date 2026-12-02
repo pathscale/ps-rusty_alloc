@@ -1,7 +1,7 @@
 //! Public allocation entry points (mirrors `alloc.c`/`free.c` routing).
 //!
 //! M4: NO LOCK. Each thread allocates from its own TLS heap; `free` routes by
-//! ownership — the segment's `thread_id` decides between the owner's local
+//! ownership; the segment's `thread_id` decides between the owner's local
 //! path and the loom-modeled remote protocol. `usable_size`/`realloc`/`expand`
 //! work on any thread's blocks (they only read page metadata that is stable
 //! while the block is live).
@@ -30,7 +30,7 @@ unsafe fn unalign(pg: *mut Page, p: *mut u8) -> *mut u8 {
         // already carrying. `Page::area` IS `seg + idx * SEGMENT_SLICE_SIZE`,
         // written once at carve, so the round-trip through a slot index buys
         // nothing and costs `segment_of`'s mask, a `movabs; mul; shr` magic
-        // divide by `size_of::<Page>()` (88 = 8 * 11 — `docs/opps.md` #1) and
+        // divide by `size_of::<Page>()` (88 = 8 * 11; `docs/opps.md` #1) and
         // the scale back up. One load replaces all of it.
         let area = (*pg).area;
         ra_debug_assert!(
@@ -40,7 +40,7 @@ unsafe fn unalign(pg: *mut Page, p: *mut u8) -> *mut u8 {
             },
             "unalign: Page::area disagrees with page_area(page_index(..))"
         );
-        // One block, and it begins at `area` — the old code reached the same
+        // One block, and it begins at `area`; the old code reached the same
         // answer through `(off / bsize) * bsize` with `off < bsize`, paying a
         // division to compute zero.
         if (*pg).flags.load(Ordering::Relaxed) & pflags::SINGLE_BLOCK != 0 {
@@ -55,7 +55,7 @@ unsafe fn unalign(pg: *mut Page, p: *mut u8) -> *mut u8 {
         //
         // Two facts remove it. A SINGLE_BLOCK page holds exactly one block and
         // it starts at `area`, so the round-down is the identity there and
-        // needs no arithmetic — which also excludes the only pages whose
+        // needs no arithmetic; which also excludes the only pages whose
         // `block_size` is not a bin size (`slices * SEGMENT_SLICE_SIZE`, any
         // odd part). What remains is a BINNED page, and every bin size is
         // `odd << k` with odd in {1,3,5,7}, so the division is by one of four
@@ -70,8 +70,8 @@ unsafe fn unalign(pg: *mut Page, p: *mut u8) -> *mut u8 {
 
 /// `free_local_at` on the owning heap, for [`free_general`]'s local arm.
 ///
-/// [`owner_heap`] inlined there carried its fallback — `my_heap()`, which can
-/// CREATE the heap — as a non-tail call, and that one call gave
+/// [`owner_heap`] inlined there carried its fallback; `my_heap()`, which can
+/// CREATE the heap; as a non-tail call, and that one call gave
 /// `free_general` a three-register frame paid by every general free,
 /// including the cross-thread frees it hands to `remote_free` and never
 /// reach this arm (callgrind, opscan `xthread`). Here the common case is a
@@ -103,7 +103,7 @@ unsafe fn free_local_no_xheap(seg: *mut Segment, pg: *mut Page, block: *mut u8) 
     unsafe { (*owner_heap(pg)).free_local_at(seg, pg, block) };
 }
 
-/// The heap that OWNS `pg` — recovered from the page's `xheap` back-pointer
+/// The heap that OWNS `pg`; recovered from the page's `xheap` back-pointer
 /// (container-of over the `HeapBox`'s offset-0 delayed list), so it is right
 /// even when the thread holds several first-class heaps.
 ///
@@ -128,10 +128,10 @@ unsafe fn owner_heap(pg: *mut Page) -> *mut Heap {
     }
 }
 
-/// This thread's heap, creating it on first use — NULL when creation fails
+/// This thread's heap, creating it on first use; NULL when creation fails
 /// (memory exhaustion). Every caller is a slow path and must treat null as
 /// "the allocation fails": return null / skip the bookkeeping. The malloc
-/// FAST path never sees this — the TLS slot holds the immortal sentinel, and
+/// FAST path never sees this; the TLS slot holds the immortal sentinel, and
 /// `malloc_slow` performs its own null check after `ensure_heap`.
 #[inline]
 fn my_heap() -> *mut Heap {
@@ -143,8 +143,8 @@ fn my_heap() -> *mut Heap {
     unsafe { (*hb).heap.get() }
 }
 
-/// Catch a FOREIGN pointer handed to `free` — one this allocator never
-/// returned — before it is used to derive metadata (hardening gate H-19,
+/// Catch a FOREIGN pointer handed to `free`; one this allocator never
+/// returned; before it is used to derive metadata (hardening gate H-19,
 /// residual risk R-001).
 ///
 /// `free` masks the pointer to a 32 MiB segment base and reads `slice_offset`
@@ -156,11 +156,11 @@ fn my_heap() -> *mut Heap {
 /// `mi_free` has the identical shape.
 ///
 /// The global segment map already answers "is this address in a window we
-/// own?" in one load and one bit test — it was built for
+/// own?" in one load and one bit test; it was built for
 /// `mi_is_in_heap_region` and simply was not wired to the free path. It is
 /// wired here **under `debug_assertions` and `debug_checks` only**, because:
 ///
-///   * it is a DIAGNOSTIC, not a safety oracle — a racing segment release can
+///   * it is a DIAGNOSTIC, not a safety oracle; a racing segment release can
 ///     flip the answer, so a hard release-mode abort could fire on a
 ///     legitimate free; and
 ///   * on the release fast path it would cost a dependent load of a 1 MiB
@@ -183,7 +183,7 @@ fn debug_foreign_pointer_guard(p: *mut u8) {
             crate::segment_map::contains(p),
             "rusty_alloc: free() called on a pointer this allocator never returned \
              ({p:p} is not in any registered segment window). A foreign pointer here \
-             reads metadata from memory we do not own — see UNSAFE.md and R-001."
+             reads metadata from memory we do not own; see UNSAFE.md and R-001."
         );
     }
     #[cfg(not(any(debug_assertions, feature = "debug_checks")))]
@@ -195,11 +195,11 @@ fn debug_foreign_pointer_guard(p: *mut u8) {
 /// Bump a per-heap realloc counter, tolerating a heapless thread (a thread
 /// whose heap creation failed under memory exhaustion has no counters).
 ///
-/// DEBUG ONLY, and that is the point: like `Heap::stat_alloc`/`stat_free` — and
-/// like upstream's `MI_STAT` — the realloc counters exist for diagnostics, not
+/// DEBUG ONLY, and that is the point: like `Heap::stat_alloc`/`stat_free`; and
+/// like upstream's `MI_STAT`; the realloc counters exist for diagnostics, not
 /// for the shipped allocator. Keeping them live cost the RELEASE realloc path a
 /// full `my_heap()` resolution (a TLS load, a null check, a `heap.get()`) on
-/// every call, purely to increment a number nobody reads in production — the
+/// every call, purely to increment a number nobody reads in production; the
 /// realloc decision itself needs only `usable_size(p)`, never the owning heap.
 /// In release this compiles to nothing and the resolution disappears.
 #[inline]
@@ -228,10 +228,10 @@ fn stat_realloc(in_place: bool) {
 /// `malloc(0)` returns a valid unique pointer.
 ///
 /// The fast path here reads through RAW POINTERS only and takes ONE branch
-/// beyond the size class test. The TLS slot is never null — an uninitialised
+/// beyond the size class test. The TLS slot is never null; an uninitialised
 /// thread holds the shared empty-heap SENTINEL, whose direct table of empty
 /// pages routes the first allocation to [`malloc_slow`] exactly as an
-/// exhausted real page does — so the "is this thread initialised?" test is
+/// exhausted real page does; so the "is this thread initialised?" test is
 /// gone from the hot path entirely, and no `&mut` is ever formed on a heap
 /// that might be the shared sentinel. The miss is a tail call, so the fast
 /// path also needs no callee-saved registers.
@@ -242,7 +242,7 @@ pub fn malloc(size: usize) -> *mut u8 {
         return p;
     }
     let hb = init::heap_box_fast();
-    // SAFETY: raw reads only — `hb` may be the shared immortal sentinel (see
+    // SAFETY: raw reads only; `hb` may be the shared immortal sentinel (see
     // `heap_box_fast`), which must never see a `&mut` or a write. `direct`
     // entries always point at a live page of this thread's heap or at the
     // immortal empty-page sentinel, and `page_pop` on the sentinel returns
@@ -273,7 +273,7 @@ pub fn malloc(size: usize) -> *mut u8 {
 ///
 /// This exists because of what a null test costs the caller. `malloc`'s miss
 /// is a tail call precisely so its fast path needs no callee-saved registers
-/// (see its doc) — but a caller that inspects the RESULT and may then use
+/// (see its doc); but a caller that inspects the RESULT and may then use
 /// `size` again has to keep `size` alive across that call, and one live value
 /// is enough to give the whole function a frame. On `larson-sized` that frame
 /// cost the `operator new[]` export **3.00 Ir on every allocation**, 5.8% of
@@ -290,7 +290,7 @@ pub fn malloc_or(size: usize, on_oom: fn(usize) -> *mut u8) -> *mut u8 {
         return if p.is_null() { on_oom(size) } else { p };
     }
     let hb = init::heap_box_fast();
-    // SAFETY: as [`malloc`] — raw reads only, `hb` may be the immortal
+    // SAFETY: as [`malloc`]; raw reads only, `hb` may be the immortal
     // sentinel, and `page_pop` on the sentinel returns null before any store.
     unsafe {
         if size <= SMALL_SIZE_MAX {
@@ -325,7 +325,7 @@ unsafe fn malloc_or_slow(
     on_oom: fn(usize) -> *mut u8,
 ) -> *mut u8 {
     // Duplicating `malloc_slow`'s body here to avoid nesting a second cold
-    // frame measured EXACTLY FLAT — 4 instructions over 16,107 slow calls —
+    // frame measured EXACTLY FLAT; 4 instructions over 16,107 slow calls;
     // because the call it would remove is already a tail-call `jmp`. Reverted;
     // the plain call is the clearer code for the same instruction count.
     // SAFETY: forwarded contract.
@@ -346,22 +346,22 @@ unsafe fn malloc_or_slow(
 #[inline(never)]
 unsafe fn malloc_slow(hb: *mut init::HeapBox, size: usize) -> *mut u8 {
     if hb != init::empty_heap_box_ptr() {
-        // SAFETY: a non-sentinel box is this thread's live, initialised box —
+        // SAFETY: a non-sentinel box is this thread's live, initialised box;
         // exclusive &mut scope on the calling thread's own heap. Straight to
         // the generic path: the fast list was dry (or the size non-small) a
         // moment ago on this same thread, so re-running the fast path here
-        // could only repeat the miss — `mixed` measured +0.68 Ir/op for that
+        // could only repeat the miss; `mixed` measured +0.68 Ir/op for that
         // repeat before this went direct. This arm must stay a TAIL call: the
         // first OOM-handling shape kept the once-per-thread init in this
         // function, whose register needs cost the common slow path a
         // push/pop + call/ret pair (+2.4 Ir/op on `mixed`).
         //
-        // REFUTED 2026-08-21 — peeking the MEDIUM bin's queue front here,
+        // REFUTED 2026-08-21; peeking the MEDIUM bin's queue front here,
         // the way `Heap::malloc` now does, is a large regression: `big` and
         // `large` +25.00 Ir/op each, `med` +0.37, `realloc` +1.03, against
         // `mixed` −30.22. The reason is which list the block is on. A tight
         // alloc/free loop frees into `local_free`, so the queue front's `free`
-        // list is ALWAYS dry when the next allocation arrives — the peek can
+        // list is ALWAYS dry when the next allocation arrives; the peek can
         // never hit, and every one of them pays the bin computation, the queue
         // read and a failed `page_pop` before falling through anyway. It pays
         // only where a workload leaves populated free lists behind
@@ -404,7 +404,7 @@ unsafe fn malloc_slow_deferred(h: *mut crate::heap::Heap, size: usize) -> *mut u
 /// ([`crate::heap::Heap::deferred_due`]). Called at every allocation entry
 /// BEFORE it forms `&mut Heap`, which is the point: run inside the heartbeat,
 /// a hook that allocates re-entered the heap while `malloc_generic`'s
-/// `&mut self` was protected — undefined behaviour under Stacked Borrows
+/// `&mut self` was protected; undefined behaviour under Stacked Borrows
 /// (Miri, `oh_f01_deferred_free_hook_that_mallocs_is_contained`, red on main
 /// since 2.2.3). Upstream calls the hook at the start of the generic path,
 /// with no aliasing rules to break; here it runs at the start of the NEXT
@@ -460,15 +460,15 @@ pub fn zalloc(size: usize) -> *mut u8 {
         return p;
     }
     // Same TLS shape as `malloc` and `malloc_aligned_at`: `heap_box_fast` and
-    // one compare against the shared sentinel, not `my_heap` — which goes
+    // one compare against the shared sentinel, not `my_heap`; which goes
     // through `heap_box`, the variant that CREATES the heap when it finds the
     // sentinel, and so carries the once-per-thread initialisation and a null
     // check for its failure on a path taken once per ALLOCATION. `rptest`
     // calls calloc 43,449 times and paid it on every one.
     //
     // And no compare against the sentinel either, now: the fast path is
-    // `malloc`'s — RAW reads only, so `hb` may be the sentinel, whose direct
-    // table of empty pages always misses — and the sentinel test moved into
+    // `malloc`'s; RAW reads only, so `hb` may be the sentinel, whose direct
+    // table of empty pages always misses; and the sentinel test moved into
     // the cold miss. It was a `cmp; je` on every `calloc` (Python: 60,336 of
     // them in the real-program gate) for a case that a miss already routes.
     // The zeroing keeps the popped page in hand, as `Heap::zalloc` does
@@ -565,7 +565,7 @@ pub fn mallocn(count: usize, size: usize) -> *mut u8 {
 }
 
 /// Small-size fast entry (`mi_malloc_small`): the caller promises ≤ 1 KiB.
-/// An oversize request is a full `malloc`, not a `debug_assert!` — this is a
+/// An oversize request is a full `malloc`, not a `debug_assert!`; this is a
 /// public entry, and `heap_malloc_small` already forwarded (OH-rusty_alloc-62).
 pub fn malloc_small(size: usize) -> *mut u8 {
     malloc(size)
@@ -583,9 +583,9 @@ pub fn malloc_aligned(size: usize, align: usize) -> *mut u8 {
 
 /// `mi_malloc_aligned_at(size, alignment, offset)`: returns `p` with
 /// `(p + offset) % alignment == 0`.
-// NOTE (2026-08-21): marking this and `malloc_aligned` `#[inline]` — so the
+// NOTE (2026-08-21): marking this and `malloc_aligned` `#[inline]`; so the
 // facts the C shims establish about `align` would travel with the call and let
-// LLVM drop the peek's re-derivation — measured **+4.56 Ir/op** and was
+// LLVM drop the peek's re-derivation; measured **+4.56 Ir/op** and was
 // reverted. The export gains a frame worth more than the check it removes,
 // the same result the `realloc_inline` twin produced.
 pub fn malloc_aligned_at(size: usize, align: usize, offset: usize) -> *mut u8 {
@@ -601,12 +601,12 @@ pub fn malloc_aligned_at(size: usize, align: usize, offset: usize) -> *mut u8 {
 /// [`malloc_aligned`] for a caller that has ALREADY established that `align`
 /// is a power of two: the C shims that validate it for EINVAL
 /// (`posix_memalign`), and Rust's `GlobalAlloc`, whose `Layout` guarantees
-/// it. The public entry re-tested it on every call — a `test; jne` after the
+/// it. The public entry re-tested it on every call; a `test; jne` after the
 /// mask it needs anyway (callgrind, opscan `aligned`).
 ///
 /// # Safety
-/// `align` must be a power of two. (A violation is not memory-unsafe here —
-/// the bound test still refuses a mask at or above half a segment — but the
+/// `align` must be a power of two. (A violation is not memory-unsafe here;
+/// the bound test still refuses a mask at or above half a segment; but the
 /// block would not be aligned as asked.)
 #[inline]
 pub unsafe fn malloc_aligned_pow2(size: usize, align: usize) -> *mut u8 {
@@ -623,7 +623,7 @@ pub unsafe fn malloc_aligned_pow2(size: usize, align: usize) -> *mut u8 {
 #[inline(always)]
 fn aligned_at_impl<const POW2: bool>(size: usize, align: usize, offset: usize) -> *mut u8 {
     let hb = init::heap_box_fast();
-    // SAFETY: raw reads only, exactly as `malloc` does — `hb` may be the
+    // SAFETY: raw reads only, exactly as `malloc` does; `hb` may be the
     // shared immortal sentinel, which must never see a `&mut` or a write. Its
     // `direct` entries point at the immortal empty page, whose `free` is null,
     // so the peek below simply fails and routes to the cold path. That is what
@@ -633,8 +633,8 @@ fn aligned_at_impl<const POW2: bool>(size: usize, align: usize, offset: usize) -
         // `align - 1` is computed ONCE and used three times: as the bound
         // test, as the power-of-two test, and as the mask the block address is
         // checked against. Testing `mask < SEGMENT_SIZE / 2` rather than
-        // `align <= SEGMENT_SIZE / 2` also disposes of `align == 0` for free —
-        // it makes the mask `usize::MAX`, which fails the bound — so the
+        // `align <= SEGMENT_SIZE / 2` also disposes of `align == 0` for free;
+        // it makes the mask `usize::MAX`, which fails the bound; so the
         // wrapping subtraction below never runs on a degenerate alignment.
         let mask = align.wrapping_sub(1);
         if offset == 0
@@ -664,7 +664,7 @@ fn aligned_at_impl<const POW2: bool>(size: usize, align: usize, offset: usize) -
 }
 
 /// Everything the aligned peek could not serve. Cold and out of line so the
-/// peek carries no register setup for it — the same shape as `malloc_slow`.
+/// peek carries no register setup for it; the same shape as `malloc_slow`.
 ///
 /// # Safety
 /// `hb` must be the calling thread's TLS box: its real heap box, or the
@@ -682,14 +682,14 @@ unsafe fn malloc_aligned_slow(
         // beside the small one in the hot entry.
         //
         // `direct[]` stops at SMALL_WSIZE_MAX, so a medium aligned request
-        // reaches this point having never looked at a page — and then pays
+        // reaches this point having never looked at a page; and then pays
         // `malloc_aligned_at_slow`'s validation and natural-fit search to
         // arrive at the bin's queue front anyway. `rptest` allocates
         // 8..4000 bytes aligned and took that road on 29% of its allocations.
         //
         // It belongs HERE and not in the hot entry: three shapes of that were
         // measured and every one taxed the small path the `aligned` scan
-        // gates — a shared select +6.19 Ir/op, nested arms +2.50, a duplicated
+        // gates; a shared select +6.19 Ir/op, nested arms +2.50, a duplicated
         // `else if` +2.50. This placement leaves the hot entry byte-for-byte
         // unchanged and still catches the case one call earlier than before.
         // SAFETY: raw reads on a non-sentinel box, as the hot entry does.
@@ -724,9 +724,9 @@ unsafe fn malloc_aligned_slow(
             }
         }
         // Straight to the SLOW half. `Heap::malloc_aligned_at` would open with
-        // the very same peek this function was called because it failed —
+        // the very same peek this function was called because it failed;
         // same guard, same heap, same page, same free list, and nothing has
-        // run in between — so re-running it can only fail again.
+        // run in between; so re-running it can only fail again.
         // SAFETY: a non-sentinel box is this thread's live, initialised box.
         return unsafe {
             (*(*hb).heap.get())
@@ -738,7 +738,7 @@ unsafe fn malloc_aligned_slow(
 }
 
 /// A fresh thread's first ALIGNED allocation: create the heap, then allocate.
-/// Cold and out of line for the reason [`malloc_first`] is — the register
+/// Cold and out of line for the reason [`malloc_first`] is; the register
 /// needs of heap creation are paid once per thread, not once per call.
 #[cold]
 #[inline(never)]
@@ -798,7 +798,7 @@ pub fn zalloc_aligned_at(size: usize, align: usize, offset: usize) -> *mut u8 {
         return p;
     }
     // SIBLING CHECK: `zalloc` and `malloc_aligned_at` were both moved off
-    // `my_heap` — the variant that CREATES the heap on finding the sentinel,
+    // `my_heap`; the variant that CREATES the heap on finding the sentinel,
     // and so carries the once-per-thread initialisation and a null check on a
     // path taken once per allocation. This entry had the same shape and the
     // same defect. No benchmark in the corpus routes through it (`rptest`'s
@@ -913,7 +913,7 @@ pub unsafe fn realloc_aligned_at(
     np
 }
 
-/// `mi_rezalloc`: zero-preserving realloc — valid only on blocks that were
+/// `mi_rezalloc`: zero-preserving realloc; valid only on blocks that were
 /// zero-initialized (`zalloc`/`calloc`/`rezalloc` lineage); grown space reads
 /// zero.
 ///
@@ -945,7 +945,7 @@ pub unsafe fn rezalloc_aligned(p: *mut u8, newsize: usize, align: usize) -> *mut
     unsafe { rezalloc_aligned_at(p, newsize, align, 0) }
 }
 
-/// `mi_rezalloc_aligned_at` — the general zero-preserving realloc. A zalloc'd
+/// `mi_rezalloc_aligned_at`; the general zero-preserving realloc. A zalloc'd
 /// block is zero across its FULL usable extent (the zalloc invariant), so
 /// in-place keeps need nothing and moves zero exactly `[old_usable, new_usable)`.
 ///
@@ -1044,7 +1044,7 @@ pub unsafe fn recalloc_aligned_at(
 /// NOT `#[inline]`, and that was MEASURED rather than assumed. A call-count
 /// profile showed the cdylib's exported `free` making a real call in here per
 /// free (100,082 per 100,000) where upstream's `free` is one flat symbol, and
-/// `malloc` next door already carried the attribute — a tidy-looking asymmetry.
+/// `malloc` next door already carried the attribute; a tidy-looking asymmetry.
 /// Adding `#[inline]` here plus splitting the cold path out made every
 /// deterministic workload SLOWER: batch_lifo 73.98 -> 74.98 Ir/op, perl
 /// 1.0101 -> 1.0105, sqlite 1.0056 -> 1.0060. Reverted. The extra frame is
@@ -1053,7 +1053,7 @@ pub unsafe fn recalloc_aligned_at(
 ///
 /// RETESTED after M13 moved the general path out of line, on the theory that a
 /// much smaller body would inline cheaply. Still a loss: perl 1.0044 -> 1.0055,
-/// sqlite 1.0029 -> 1.0033. Three attempts, three refutations — treat this as
+/// sqlite 1.0029 -> 1.0033. Three attempts, three refutations; treat this as
 /// settled and do not try it a fourth time without a NEW mechanism.
 pub unsafe fn free(p: *mut u8) {
     // SAFETY: forwarded contract.
@@ -1137,7 +1137,7 @@ pub(crate) unsafe fn free_bypass_audit(block: *mut u8) {
 /// The body of [`free`], for the ONE caller that should carry it inline: the
 /// LD_PRELOAD override's exported `free`, which otherwise pays a GOT-indirect
 /// `jmp` thunk on every call. This is NOT the thrice-refuted "#[inline] on
-/// `free`" — that inlined the body into every internal caller (realloc and
+/// `free`"; that inlined the body into every internal caller (realloc and
 /// friends) and lost to the register pressure it created there. Internal
 /// callers keep calling the outlined [`free`] above; only an export that IS
 /// `free` and does nothing else should use this.
@@ -1239,18 +1239,18 @@ unsafe fn free_inline_core(p: *mut u8) {
         return;
     }
     // REFUTED TWICE (2026-08-22): folding the null test into the segment mask, the
-    // way mimalloc does (`lea -0x1(%rdi),%rsi; and mask,%rsi; jle` — a block is
+    // way mimalloc does (`lea -0x1(%rdi),%rsi; and mask,%rsi; jle`; a block is
     // never at offset 0, so masking `p - 1` picks the same segment, and NULL
     // becomes negative so the mask's own flags answer the null test). Written
     // in Rust as `(p.addr().wrapping_sub(1) & !(SEGMENT_SIZE-1)) as isize <= 0`
     // it measured +1.00 Ir/call, 24.000 -> 25.000. LLVM does not reuse the
     // `and`'s flags: it re-derives the whole thing as an unsigned range check
     // and then needs a `movabs` for the sign-cleared 64-bit mask, which no
-    // longer fits a sign-extended immediate —
+    // longer fits a sign-extended immediate;
     //     lea -0x1(%rdi),%rsi ; cmp $0x2000000,%rsi ; jl ; movabs $0x7ff..,%rax ; and %rax,%rsi
     // five instructions where the plain form below is four. Counting
     // mimalloc's own `mov %rdi,%rdx` (it must preserve `p`), upstream pays
-    // four here too — there was never a gap. Do not retry.
+    // four here too; there was never a gap. Do not retry.
     // The asm form is blocked too, and by the LANGUAGE rather than by codegen:
     // fusing the two needs the masked value as an `out(reg)` operand AND a
     // `label` to jump to, and "using both label and output operands for inline
@@ -1264,14 +1264,14 @@ unsafe fn free_inline_core(p: *mut u8) {
     let seg = segment_of(p);
     // SAFETY: p is ours per the contract → seg is a live segment header. The
     // OWNING heap is recovered from the page's xheap back-pointer (container-
-    // of over the HeapBox's offset-0 delayed list) — correct even when the
+    // of over the HeapBox's offset-0 delayed list); correct even when the
     // thread has several first-class heaps. tid gates local vs remote.
     unsafe {
         // `ONE_THREAD` around the LOAD, not only the compare below: an
         // `Acquire` load whose value is never used is still an acquire, and
         // LLVM keeps it. On the ESP32-S3 that was an `l32i` and a `memw`
         // barrier on every free, paid for a comparison that had folded to
-        // `true` — found reading the free path's disassembly for
+        // `true`; found reading the free path's disassembly for
         // `docs/plans/finished/region-alignment-dissolve.md`. On every other
         // target this is the load it always was.
         let owner_tid = if crate::ONE_THREAD {
@@ -1282,13 +1282,13 @@ unsafe fn free_inline_core(p: *mut u8) {
         // The thread id is read BEFORE the page resolution on purpose: read
         // after it, LLVM assigned the id to the register holding the just-
         // computed page pointer, and every later page access had to be
-        // re-derived as `slot + (-slice_offset)` — a `neg` plus two-register
+        // re-derived as `slot + (-slice_offset)`; a `neg` plus two-register
         // addressing on the whole fast path.
         // On x86-64 this comparison is deferred to the branch itself (see the
         // `cmp {tid}, fs:0` below): `thread_id()` IS the fs base, so reading it
         // into a register and then comparing is two instructions where the
         // compare can take `fs:0` as its memory operand and be one. Rust
-        // cannot express that — an `asm!` read must produce a register — so
+        // cannot express that; an `asm!` read must produce a register; so
         // the FUSED form is written where the branch is.
         // `ONE_THREAD` first: on a single-context build the owner can only be
         // this thread, the compare folds to `true`, and the remote arm below
@@ -1305,12 +1305,12 @@ unsafe fn free_inline_core(p: *mut u8) {
         let flags = (*pg).flags.load(Ordering::Relaxed);
         // ONE test decides the whole shape of the free (upstream's
         // `page->flags.full_aligned == 0`). A clear byte means: binned page in
-        // a Normal segment, queued, exact pointer — so the general path's
+        // a Normal segment, queued, exact pointer; so the general path's
         // segment-kind match, bin compare, full-queue re-test and unalign are
         // all provably unnecessary and are skipped rather than re-derived.
         if flags & pflags::SLOW_FREE == 0 {
             // SAFETY: reads the thread pointer at `fs:0` and compares it with
-            // the segment's owner id — the same test as `owner_tid ==
+            // the segment's owner id; the same test as `owner_tid ==
             // init::thread_id()`, with the load folded into the compare's
             // memory operand. Reads only; no stack.
             #[cfg(all(target_arch = "x86_64", target_os = "linux", not(miri)))]
@@ -1341,7 +1341,7 @@ unsafe fn free_inline_core(p: *mut u8) {
                 // segment's own kind tag, and the page's bin. A desync (a page
                 // built without its flag, a flag cleared by a stray write)
                 // would otherwise send a huge or unqueued span down the binned
-                // path and corrupt silently — so assert it where the decision
+                // path and corrupt silently; so assert it where the decision
                 // is actually made, not in a helper that may go uncalled.
                 ra_debug_assert_eq!(
                     (*seg).kind,
@@ -1355,12 +1355,12 @@ unsafe fn free_inline_core(p: *mut u8) {
                 );
                 // Upstream's `mi_free_block_local` touches NO heap: the PAGE
                 // owns `local_free`. The only parts of a fast-path free that
-                // need the owning heap are the stats counter — which, like
-                // upstream's `MI_STAT`, exists only in debug builds — and
+                // need the owning heap are the stats counter; which, like
+                // upstream's `MI_STAT`, exists only in debug builds; and
                 // retiring a page that just emptied, which is rare. So the
                 // shipped fast path is push + decrement + ONE branch: both
-                // cold outcomes of the decrement — 0 (page emptied, retire)
-                // and negative (double free, abort) — share a single `<= 0`
+                // cold outcomes of the decrement; 0 (page emptied, retire)
+                // and negative (double free, abort); share a single `<= 0`
                 // test on its flags, and the shared handler is reached by a
                 // tail jump. With no `call` left in the function, the fast
                 // path needs no stack adjustment at all (the M16 lesson,
@@ -1368,22 +1368,22 @@ unsafe fn free_inline_core(p: *mut u8) {
                 // THE DECREMENT, AND WHY IT IS ASM.
                 //
                 // `used -= 1` followed by a test of the result is five
-                // instructions from safe Rust — load, dec, store, test, branch
-                // — because LLVM will not emit a memory-destination RMW when
+                // instructions from safe Rust; load, dec, store, test, branch
+                //; because LLVM will not emit a memory-destination RMW when
                 // the decremented value is also needed to drive a branch. It
                 // even re-tests a value `dec` has already set the flags for.
                 // mimalloc emits `subw $1, used; je`: TWO. That gap is 3 Ir on
                 // every local free, `docs/opps.md` #6 measured it on four
                 // workloads (sh6bench +366M, sh8bench +852M, alloc-test +200M,
-                // cfrac +183M), and it was refuted TWICE from safe Rust — the
+                // cfrac +183M), and it was refuted TWICE from safe Rust; the
                 // second time by deleting the return value entirely, which
                 // produced byte-identical code because the caller then had to
                 // re-read the field.
                 //
                 // It is not reachable from safe Rust by any arrangement of
                 // this code. So it is written directly, as the one instruction
-                // pair it is. `used` is a plain owner-only `u32` — no atomic,
-                // no other thread may touch it — so a non-atomic RMW is
+                // pair it is. `used` is a plain owner-only `u32`; no atomic,
+                // no other thread may touch it; so a non-atomic RMW is
                 // exactly right, and the flags `sub` leaves are precisely the
                 // `<= 0` the two cold outcomes share: 0 means the page just
                 // emptied, negative means the count wrapped and this is a
@@ -1441,7 +1441,7 @@ unsafe fn free_inline_core(p: *mut u8) {
                             // OR-ed are zero exactly when the page emptied
                             // (not a wrapped double free) and is its queue's
                             // only member. Three compare-and-branch pairs
-                            // were 6 Ir on every free that empties a page —
+                            // were 6 Ir on every free that empties a page;
                             // every free of an alloc/free loop cycling one
                             // block. `retire_or_abort` re-tests each case.
                             unsafe {
@@ -1480,16 +1480,16 @@ unsafe fn free_inline_core(p: *mut u8) {
 }
 
 /// Cold tail of a fast-path free whose decrement went non-positive: 0 means
-/// the page just emptied (retire it), negative means the count wrapped — a
-/// DOUBLE FREE — and the process aborts. Folding both into one function keeps
+/// the page just emptied (retire it), negative means the count wrapped; a
+/// DOUBLE FREE; and the process aborts. Folding both into one function keeps
 /// the hot path to a single rarely-taken branch AND removes the last `call`
 /// from `free`'s body, which is what lets LLVM drop the alignment push from
 /// the prologue (a `jmp` needs no aligned stack; a `call` does).
 ///
 /// Takes ONLY `pg` (+ the already-computed count) and re-derives the segment,
 /// for the same reason [`free_general`] takes only `p`. Passing `seg` in would
-/// keep it LIVE across the whole fast path — it is otherwise dead the moment
-/// `page_of` is done with it — just to serve the rare branch that actually
+/// keep it LIVE across the whole fast path; it is otherwise dead the moment
+/// `page_of` is done with it; just to serve the rare branch that actually
 /// needs it. Re-deriving costs one mask here; keeping it alive costs a
 /// register everywhere.
 ///
@@ -1513,7 +1513,7 @@ unsafe fn retire_or_abort(pg: *mut Page) {
     // KEEP-ONE-WARM, decided from the PAGE rather than from the heap.
     //
     // `retire_emptied` declines to retire a page that is the sole member of
-    // its queue, and it answered that with `q.first == pg && q.last == pg` —
+    // its queue, and it answered that with `q.first == pg && q.last == pg`;
     // which costs a segment mask, an ACQUIRE load of `xheap` plus the
     // container-of to reach the owning heap, a `bin` load and the queue's
     // address, all before the two compares that decide nothing needs doing.
@@ -1523,7 +1523,7 @@ unsafe fn retire_or_abort(pg: *mut Page) {
     // null only when it was pushed onto an empty queue. `retire_or_abort` is
     // reached only from the free fast path, whose `SLOW_FREE == 0` test has
     // already established the page is binned, in a Normal segment, and
-    // QUEUED — so the equivalence holds here.
+    // QUEUED; so the equivalence holds here.
     //
     // Two loads and two tests, and the whole heap resolution is skipped on
     // what is the common outcome for any workload that cycles one live block
@@ -1549,7 +1549,7 @@ unsafe fn retire_or_abort(pg: *mut Page) {
 /// argument register, so the cold call needs no setup at all, and the ~10
 /// instructions of re-derivation are paid on 1.6% of frees. An earlier attempt
 /// threaded all five values through instead and measured WORSE than not
-/// splitting — the argument setup sat on the HOT path, which is exactly what
+/// splitting; the argument setup sat on the HOT path, which is exactly what
 /// this signature avoids.
 ///
 /// # Safety
@@ -1603,8 +1603,8 @@ unsafe fn free_general_core(p: *mut u8, seg: *mut Segment, pg: *mut Page, owner_
         // thread all five through measured worse.
         //
         // The frequency is what changed. On a CROSS-THREAD workload the flags
-        // byte is rarely clear — a remote thread cannot un-park a page it does
-        // not own, so every remote free to a full page lands here — and the
+        // byte is rarely clear; a remote thread cannot un-park a page it does
+        // not own, so every remote free to a full page lands here; and the
         // deterministic cross-thread proxy puts that at **74.6% of frees**,
         // not 1.6%. Only the two EXPENSIVE derivations are passed (a segment
         // mask and the `page_of` follow-back); the two atomic loads below are
@@ -1616,15 +1616,15 @@ unsafe fn free_general_core(p: *mut u8, seg: *mut Segment, pg: *mut Page, owner_
         ra_debug_assert_eq!(seg, segment_of(p));
         ra_debug_assert_eq!(pg, page_of(seg, p));
         // NOTE: passing the caller's `flags` byte in as a fourth argument
-        // too, sparing the load below, measured FLAT — the argument costs what
+        // too, sparing the load below, measured FLAT; the argument costs what
         // the load saves. `seg` and `pg` are worth passing because they are
         // DERIVATIONS (a mask, a follow-back); a single atomic load is not.
         // `owner_tid` is HANDED IN: the fast path loaded it a moment ago and
         // still has it in a register, and the call that reaches here is cold,
         // so the argument costs nothing at the call site and saves an atomic
-        // load on every general free. (Passing `flags` as well measured flat —
+        // load on every general free. (Passing `flags` as well measured flat;
         // an atomic load is one instruction and so is the argument that
-        // replaces it — and passing either into `free_local_at` is a large
+        // replaces it; and passing either into `free_local_at` is a large
         // regression: see the xmalloc-test campaign.)
         let flags = (*pg).flags.load(Ordering::Relaxed);
         // Interior-pointer recovery is needed only for aligned-at blocks in a
@@ -1632,7 +1632,7 @@ unsafe fn free_general_core(p: *mut u8, seg: *mut Segment, pg: *mut Page, owner_
         // returned, and a plain binned page never adjusts.
         // REFUTED (2026-08-22): splitting the interior-pointer arm out as a
         // `#[cold]` tail, so the common path would reach its dispatch with
-        // nothing live across a call. Byte-identical — `unalign` is not what
+        // nothing live across a call. Byte-identical; `unalign` is not what
         // gives this function its frame. The disassembly says so directly: the
         // three `push`es survive the split because `remote_free` is INLINED
         // here, spin loop and all (there is a `pause` in the body), and its
@@ -1715,7 +1715,7 @@ pub unsafe fn usable_size(p: *const u8) -> usize {
         // ITSELF only to discover there is nothing to unalign, then a
         // subtraction of a difference that is zero whenever it took that route.
         //
-        // `HUGE_SEGMENT` mirrors `(*seg).kind == Huge` — the free fast path
+        // `HUGE_SEGMENT` mirrors `(*seg).kind == Huge`; the free fast path
         // already routes on that equivalence and asserts it in debug builds.
         let flags = (*pg).flags.load(Ordering::Relaxed);
         if flags & (pflags::HAS_ALIGNED | pflags::SINGLE_BLOCK | pflags::HUGE_SEGMENT) == 0 {
@@ -1733,7 +1733,7 @@ pub unsafe fn usable_size(p: *const u8) -> usize {
 /// The interior-pointer / single-block / huge tail of [`usable_size`], out of
 /// line so the common answer is a load, a test and a load.
 ///
-/// Splitting this out is not about the branch — it is about what the caller
+/// Splitting this out is not about the branch; it is about what the caller
 /// has to SPEND to contain it. `usable_size` is inlined into `realloc`, so the
 /// block arithmetic here landed in `realloc`'s body and its register needs
 /// showed up in `realloc`'s prologue and epilogue, paid on every call
@@ -1756,14 +1756,14 @@ unsafe fn usable_size_slow(pg: *mut Page, p: *const u8, flags: u8) -> usize {
 }
 
 /// NOTE (2026-08-21): replacing this `copy_nonoverlapping` with a bounded
-/// hand-rolled 32-byte-chunk copy — on the theory that the PLT call into
-/// libc's `memcpy` dominates a 64- or 128-byte move — measured **+31.47 Ir/op**
+/// hand-rolled 32-byte-chunk copy; on the theory that the PLT call into
+/// libc's `memcpy` dominates a 64- or 128-byte move; measured **+31.47 Ir/op**
 /// on the `realloc` scan and was reverted. The call is not the cost: glibc's
 /// AVX `memcpy` moves 64 bytes in a couple of wide load/store pairs, while the
 /// chunk loop pays an increment, a compare and a branch per chunk plus an
 /// overlapping tail. Do not retry without a new mechanism.
 /// `realloc`: null → malloc; in-place when the block still fits and stays at
-/// least half-used; else alloc-copy-free (works across threads — the free is
+/// least half-used; else alloc-copy-free (works across threads; the free is
 /// routed). Null on failure with the original untouched.
 ///
 /// # Safety
@@ -1799,7 +1799,7 @@ pub unsafe fn realloc(p: *mut u8, newsize: usize) -> *mut u8 {
 ///
 /// `NonNull`, not `*mut u8`, and it is measured: split out with a raw pointer,
 /// LLVM no longer knew `p` was non-null in here, and the null tests inside the
-/// inlined `usable_size` and `free_inline` came back — two `test; je` pairs
+/// inlined `usable_size` and `free_inline` came back; two `test; je` pairs
 /// per moving realloc, opscan `realloc` +11.84 Ir/op. The `nonnull` parameter
 /// attribute folds both away again.
 ///
@@ -1812,12 +1812,12 @@ unsafe fn realloc_live(p: ptr::NonNull<u8>, newsize: usize) -> *mut u8 {
     let usable = unsafe { usable_size(p) };
     // NOTE: rewriting this as the one-compare unsigned range check
     // `newsize.wrapping_sub(usable >> 1) <= usable - (usable >> 1)` measured
-    // FLAT — LLVM already emits that shape from the readable form.
+    // FLAT; LLVM already emits that shape from the readable form.
     //
     // GROWTH first, on its own move path. A live realloc from a real program
-    // almost always MOVES — lua's grow, and Python's shrink below half
-    // (60,100 of its 60,669 took the second arm below) — and the two-sided
-    // test compiled branch-free — `setbe`, `shr`, `setae`, `test`, `je` — so
+    // almost always MOVES; lua's grow, and Python's shrink below half
+    // (60,100 of its 60,669 took the second arm below); and the two-sided
+    // test compiled branch-free; `setbe`, `shr`, `setae`, `test`, `je`; so
     // every move paid all of it (callgrind, per instruction). As two
     // branches each move arm decides in one compare, and each knows its copy
     // length outright (`usable` for a growth, `newsize` for a shrink), so the
@@ -1842,8 +1842,8 @@ unsafe fn realloc_live(p: ptr::NonNull<u8>, newsize: usize) -> *mut u8 {
         return p;
     }
     // NOTE (2026-08-21): moving everything below into an `#[inline(never)]`
-    // `realloc_move(p, newsize, usable)` — so `realloc`'s prologue would not
-    // carry the register needs of an inlined malloc, memcpy and free — cost
+    // `realloc_move(p, newsize, usable)`; so `realloc`'s prologue would not
+    // carry the register needs of an inlined malloc, memcpy and free; cost
     // **+12.00 Ir/op** and was reverted. The argument setup plus the call and
     // return are paid on every MOVING realloc, and the scan is all moves; the
     // frame it saved was smaller than the call it added.
@@ -1956,7 +1956,7 @@ pub fn collect(force: bool) {
     unsafe { (*h).collect(force) };
 }
 
-/// Snapshot of the CALLING thread's heap counters (per-heap by design —
+/// Snapshot of the CALLING thread's heap counters (per-heap by design;
 /// work-parity gates run single-threaded where these are exact).
 pub fn stats() -> crate::heap::Stats {
     let h = my_heap();

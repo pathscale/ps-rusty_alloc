@@ -12,7 +12,7 @@
 //! timing-dependent decides how many segments the process holds.
 //!
 //! Prime suspect: thread exit abandons a segment, and reclaim is
-//! ADOPT-ON-DEMAND — nothing adopts unless some thread needs memory. Under a
+//! ADOPT-ON-DEMAND; nothing adopts unless some thread needs memory. Under a
 //! churning pool (candle's), orphans could pile up 32 MiB at a time, and
 //! whether they get adopted would depend on scheduling, which is exactly the
 //! shape of a wide run-to-run spread. It also explains why trim reclaims 0%:
@@ -28,7 +28,7 @@ const PER_WAVE: usize = 8;
 const BLOCKS: usize = 512;
 
 /// Allocate a working set big enough to need real spans, then exit the thread
-/// WITHOUT the process draining — that is what abandons the segment.
+/// WITHOUT the process draining; that is what abandons the segment.
 fn churn_thread() {
     let mut v = Vec::with_capacity(BLOCKS);
     for i in 0..BLOCKS {
@@ -49,8 +49,8 @@ fn churn_thread() {
     core::mem::forget(v);
 }
 
-// Miri-ignored: this probe LEAKS ON PURPOSE — a segment with live blocks
-// cannot retire, which is the only way to force abandonment — so Miri's leak
+// Miri-ignored: this probe LEAKS ON PURPOSE; a segment with live blocks
+// cannot retire, which is the only way to force abandonment; so Miri's leak
 // checker correctly objects. It is a diagnostic, not a correctness test.
 #[cfg_attr(miri, ignore)]
 #[test]

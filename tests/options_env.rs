@@ -2,7 +2,7 @@
 //! memory (`options::env`, `docs/plans/youslowbro.md` §4).
 //!
 //! The pass runs once per process, on the first option read, so the only way
-//! to test it end to end is a CHILD with the variables set before it starts —
+//! to test it end to end is a CHILD with the variables set before it starts;
 //! the same shape `foreign_free.rs` and `double_free.rs` use. The parent sets
 //! both prefixes, both value grammars and a precedence conflict; the child
 //! reads them back through the public `options::get`.

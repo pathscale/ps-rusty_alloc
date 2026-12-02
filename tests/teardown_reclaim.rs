@@ -4,7 +4,7 @@
 //! five JPEG decodes). `thread_done` and `heap_delete` both call a forced
 //! collect. Once `force` started reclaiming orphans, a thread on its way out
 //! would adopt every abandoned segment from previously-dead threads into the
-//! heap it was about to destroy — re-homing their pages onto a `DelayedList`
+//! heap it was about to destroy; re-homing their pages onto a `DelayedList`
 //! freed moments later.
 //!
 //! The shape that matters is: some threads exit leaving orphans behind, THEN
@@ -16,7 +16,7 @@
 //! passes 4/4 here, so it does NOT guard the regression and must not be
 //! treated as if it does. The missing ingredient is almost certainly
 //! CROSS-THREAD frees: every thread below frees its own blocks, so no remote
-//! thread is pushing onto the dying heap's `DelayedList` — which is what makes
+//! thread is pushing onto the dying heap's `DelayedList`; which is what makes
 //! a re-homed `xheap` pointer a live target. Extend it that way before
 //! trusting it.
 
@@ -53,7 +53,7 @@ fn leaky_worker() {
 #[test]
 fn dying_thread_does_not_adopt_orphans() {
     // Wave 0 seeds the abandoned list. Every later wave has orphans waiting
-    // when its threads exit — which is exactly when 0.3.1 crashed.
+    // when its threads exit; which is exactly when 0.3.1 crashed.
     for _ in 0..WAVES {
         let hs: Vec<_> = (0..PER_WAVE)
             .map(|_| std::thread::spawn(leaky_worker))

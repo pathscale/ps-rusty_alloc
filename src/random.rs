@@ -1,7 +1,7 @@
 //! ChaCha8 CSPRNG (mirrors `random.c`): per-heap streams for free-list
 //! encoding keys, guarded-object sampling, and page-start randomization.
 //!
-//! Self-contained (no rand crate — the allocator cannot depend on code that
+//! Self-contained (no rand crate; the allocator cannot depend on code that
 //! allocates). Native Unix requires a complete OS seed. Other targets and
 //! Miri can fall back to a mix of the clock, a stack address, the thread ID,
 //! and a counter.
@@ -29,7 +29,7 @@ fn qround(x: &mut [u32; 16], a: usize, b: usize, c: usize, d: usize) {
 }
 
 impl Random {
-    /// Empty (unseeded) stream — call [`reseed`](Self::reseed) before use.
+    /// Empty (unseeded) stream; call [`reseed`](Self::reseed) before use.
     pub const fn new() -> Random {
         Random {
             state: [0; 16],
@@ -130,7 +130,7 @@ impl Random {
     ///
     /// Two draws on a 64-bit target, one on a 32-bit target (wasm32 and
     /// friends): there `usize` is already filled by a single `u32`, and
-    /// `hi << 32` would be a constant shift past the width — which rustc
+    /// `hi << 32` would be a constant shift past the width; which rustc
     /// rejects outright, so this cannot be written width-agnostically.
     #[inline]
     pub fn next_usize(&mut self) -> usize {
@@ -149,7 +149,7 @@ impl Random {
     /// Uniform-ish in `[0, n)` (n > 0).
     ///
     /// Lemire's multiply-shift rather than `% n`. A modulo by a RUNTIME value
-    /// is a `div` — 20-40 cycles, not pipelined — and it was the only division
+    /// is a `div`; 20-40 cycles, not pipelined; and it was the only division
     /// left in `Heap::try_guarded` and `guarded_set_sample_rate`. Taking the
     /// high half of a widening multiply is ONE instruction (`mul`), so unlike
     /// the reciprocal substitutions this file's sibling plan records as
@@ -219,9 +219,9 @@ fn os_entropy(_key: &mut [u32; 8]) -> bool {
 /// that fallback is weaker still: [`crate::prim::clock_now`] is a counter and
 /// the thread id is a constant, leaving the stack address and the global
 /// counter as the only varying inputs. Free-list encoding under `secure`
-/// therefore has MUCH less entropy on wasm than on a native target — treat it
+/// therefore has MUCH less entropy on wasm than on a native target; treat it
 /// as corruption detection, not as an exploit-mitigation claim.
-/// No OS, so no OS entropy — the fifth arm this four-way selection was
+/// No OS, so no OS entropy; the fifth arm this four-way selection was
 /// missing, exactly as `prim/mod.rs` was missing one (P0 bucket A). The
 /// caller's documented fallback mixing (clock, stack address, thread id, a
 /// global counter) is what a bare-metal build gets, and the same caveat the
@@ -278,11 +278,11 @@ mod tests {
 
     // ---------------------------------------------------------------------
     // H-34: this is a BESPOKE crypto primitive (the crate cannot depend on a
-    // crypto library — an allocator must not depend on code that allocates),
+    // crypto library; an allocator must not depend on code that allocates),
     // so the hardening audit requires it be vetted rather than trusted. The
     // vetting is structural and bottoms out in a published vector:
     //
-    //   1. the quarter-round — the entire cryptographic core — is checked
+    //   1. the quarter-round; the entire cryptographic core; is checked
     //      against RFC 8439 §2.1.1's test vector;
     //   2. the block function's STRUCTURE (constants, key/counter/nonce
     //      placement, the column/diagonal round pattern, the feed-forward
@@ -291,8 +291,8 @@ mod tests {
     //      streams separate) is checked as properties.
     //
     // ChaCha8 differs from RFC 8439's ChaCha20 in ONE parameter: 4
-    // double-rounds instead of 10. Everything the RFC's vectors can pin —
-    // the quarter round and the block layout — is therefore fully pinned
+    // double-rounds instead of 10. Everything the RFC's vectors can pin;
+    // the quarter round and the block layout; is therefore fully pinned
     // here; the round count is verified by inspection against the loop bound
     // and asserted below so a future edit cannot silently change it.
     // ---------------------------------------------------------------------
@@ -347,7 +347,7 @@ mod tests {
     }
 
     /// The 64-bit block counter advances by one per refill and carries
-    /// correctly across the 32-bit boundary — a counter that fails to
+    /// correctly across the 32-bit boundary; a counter that fails to
     /// advance would repeat the keystream, which is the catastrophic failure
     /// mode for a stream cipher.
     #[test]
@@ -375,7 +375,7 @@ mod tests {
     }
 
     /// ChaCha8 is EIGHT rounds. If a future edit changes the loop bound the
-    /// primitive silently becomes something else — pin the identity by
+    /// primitive silently becomes something else; pin the identity by
     /// checking a full keystream block against this implementation's own
     /// frozen output for an all-zero key, which changes if the round count,
     /// the round pattern, or the feed-forward add changes.
@@ -432,7 +432,7 @@ mod tests {
 
     /// A keystream that is not obviously degenerate: bit balance within a
     /// few sigma of 50%, and no repeated 32-bit word run. This would not
-    /// catch a subtle cryptographic weakness — nothing cheap would — but it
+    /// catch a subtle cryptographic weakness; nothing cheap would; but it
     /// catches the failures that matter here (a stuck counter, an all-zero
     /// or short-period stream) loudly.
     #[test]

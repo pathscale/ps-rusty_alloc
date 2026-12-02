@@ -1,20 +1,20 @@
 //! Arenas v1 (M6 subset of upstream `arena.c`): pre-reserved OS regions carved
 //! into SEGMENT-sized chunks that segment alloc/free recycles instead of
 //! round-tripping the OS. Upstream arenas allocate at slice granularity; ours
-//! are segment-granular (32 MiB chunks) — sufficient for the §5.9 API and the
+//! are segment-granular (32 MiB chunks); sufficient for the §5.9 API and the
 //! `disallow_os_alloc` / programmatic-memory use cases; slice-granular arenas
 //! are a post-v1 refinement.
 //!
 //! Chunk state is two atomic bitmaps: `used` (allocation) and `dirty`
-//! (ever-used → its memory is NOT zero — feeds the segment zero-tracking).
+//! (ever-used → its memory is NOT zero; feeds the segment zero-tracking).
 
 use core::ptr;
 use core::sync::atomic::{AtomicPtr, AtomicU32, AtomicUsize, Ordering};
 
 /// Word type of the chunk bitmaps.
 ///
-/// `u32`, not `u64`: a bitmap's word width is a FREE CHOICE — the same total
-/// bits either way — and 32-bit RISC-V (ESP32-C3/C6) and Xtensa (ESP32-S3)
+/// `u32`, not `u64`: a bitmap's word width is a FREE CHOICE; the same total
+/// bits either way; and 32-bit RISC-V (ESP32-C3/C6) and Xtensa (ESP32-S3)
 /// have no 64-bit atomic at all. This is the one CORRECTNESS-path 64-bit
 /// atomic the crate had (P3 of `docs/plans/small-metal.md`, §2.2), and
 /// narrowing it keeps the claim/verify loop lock-free rather than routing it
@@ -41,7 +41,7 @@ pub struct Arena {
     /// `chunks_live` and reported by [`arena_area`]. Kept as a plain public
     /// field deliberately: no pub fn returns an `Arena` (the table is
     /// private), so this field is unreachable from outside the crate and
-    /// changing its shape would be a semver break with no beneficiary —
+    /// changing its shape would be a semver break with no beneficiary;
     /// cargo-semver-checks flagged exactly that when these briefly became
     /// private atomics.
     pub size: usize,
@@ -305,7 +305,7 @@ pub fn reserve_os_memory_ex(
         return Err(());
     };
     // Eager commit (our segment model); `_commit=false` still reserves+commits
-    // in v1 — recorded divergence, matches how segments consume chunks.
+    // in v1; recorded divergence, matches how segments consume chunks.
     let b = os::alloc_aligned(total, SEGMENT_SIZE, true, allow_large).map_err(|_| ())?;
     match arena_register(b.ptr, total, exclusive, true, -1, !b.is_zero) {
         Ok(id) => Ok(id),
@@ -361,7 +361,7 @@ pub fn manage_os_memory_ex(
     let span = hi - lo_addr;
     // A window we already named is live heap, not caller memory
     // (OH-rusty_alloc-202). An unmapped lie must not become an arena
-    // (OH-rusty_alloc-201) — the next default malloc would write a Segment
+    // (OH-rusty_alloc-201); the next default malloc would write a Segment
     // there.
     if crate::segment_map::contains(lo) || !crate::os::range_is_reserved(lo, span) {
         return Err(());
@@ -372,16 +372,16 @@ pub fn manage_os_memory_ex(
 
 /// Whether reserving a large default arena up front pays for itself.
 ///
-/// **False on wasm — but not for the reason a first reading suggests.** The
+/// **False on wasm; but not for the reason a first reading suggests.** The
 /// arena plays two roles: it is a cheap ADDRESS-SPACE RESERVATION that keeps
 /// segment churn off the OS, and it is the FREE LIST that `segment_free` /
-/// `huge_free` return chunks to. On wasm the first role is actively harmful —
+/// `huge_free` return chunks to. On wasm the first role is actively harmful;
 /// `memory.grow` backs every byte immediately, so a 1 GiB "reservation" costs
 /// 1 GiB of real linear memory before the first `malloc` returns (measured by
 /// `bench/wasm-selftest.mjs`: 1056.06 MiB -> 64.00 MiB, 6.79 ms -> 1.75 ms).
 /// The second role is INDISPENSABLE there: `prim::free` is a no-op, so the
 /// arena is the only recycling layer that exists, and v1.1.4 shipped with
-/// both roles disabled — every freed segment reached the no-op `free` and
+/// both roles disabled; every freed segment reached the no-op `free` and
 /// 32 MiB of linear memory became permanently unreachable, one whole segment
 /// per >16 MiB alloc/free cycle (measured: 20 cycles of one 20 MiB `Vec`
 /// leaked exactly +640 MiB).
@@ -389,14 +389,14 @@ pub fn manage_os_memory_ex(
 /// So on wasm the default arena stays OFF and the free-list role is served
 /// incrementally instead: [`adopt_os_block`] registers each OS-allocated
 /// block as arena chunks at the moment it is FREED, growing the recyclable
-/// pool to the workload's peak footprint and never beyond it — no up-front
+/// pool to the workload's peak footprint and never beyond it; no up-front
 /// commit, no leak. Upstream reaches for a milder lever (`arena.c` divides
 /// the reserve by 4 where virtual reserve is unsupported); adopt-on-free
 /// dominates both.
 const DEFAULT_ARENA_PAYS: bool = !cfg!(all(target_arch = "wasm32", not(miri)));
 
 /// Reserve ANOTHER default-sized arena (`mi_option_arena_reserve`, 1 GiB by
-/// default), called when every existing arena is full — this is what keeps
+/// default), called when every existing arena is full; this is what keeps
 /// segment churn off the OS (without it, malloc-large pays a
 /// VirtualAlloc/munmap round-trip per cycle, measured 3–4× slower on the
 /// Tier-A gate).
@@ -404,7 +404,7 @@ const DEFAULT_ARENA_PAYS: bool = !cfg!(all(target_arch = "wasm32", not(miri)));
 /// Returns true when the caller should rescan the arena table. Until v1.1.4
 /// this was one-shot behind a `TRIED` flag: the FIRST miss reserved the
 /// default arena and every later exhaustion fell through to raw OS segments
-/// forever — correct but 3–4× slower on exactly the workloads arenas exist
+/// forever; correct but 3–4× slower on exactly the workloads arenas exist
 /// for, and the flag was a swap on EVERY chunk_alloc. Now reserving is
 /// miss-driven: the fast path pays nothing, and a workload that outgrows one
 /// reserve gets another (upstream does the same; `MAX_ARENAS` bounds the
@@ -428,7 +428,7 @@ fn reserve_default_arena_on_miss() -> bool {
         }
         Err(1) => {
             // Another thread is reserving right now: wait it out, then rescan
-            // — its fresh arena serves this miss too. Do NOT reserve again.
+            //; its fresh arena serves this miss too. Do NOT reserve again.
             while RESERVE.load(Ordering::Acquire) == 1 {
                 core::hint::spin_loop();
             }
@@ -650,7 +650,7 @@ fn chunk_alloc_n_inner(restrict_id: i32, n: usize) -> Option<(*mut u8, bool)> {
                         // chunks between our scan and our claim. fetch_or
                         // reports the previous bit: on conflict, roll back
                         // exactly what we claimed and rescan past the thief.
-                        // Without this, two segments land on ONE address —
+                        // Without this, two segments land on ONE address;
                         // the parallel-test corruption found in M8.
                         let mut conflict = None;
                         for j in start..=idx {
@@ -759,7 +759,7 @@ pub fn chunk_free_n(p: *mut u8, n: usize) -> bool {
     true
 }
 
-/// Whether `p` lies inside any arena's live chunks — the question
+/// Whether `p` lies inside any arena's live chunks; the question
 /// [`chunk_free`] answers as a side effect, asked without freeing anything.
 ///
 /// A segment whose memory cannot be made usable again must not be returned
@@ -829,17 +829,17 @@ pub(crate) fn chunk_free_state(p: *mut u8, state: ChunkState) -> bool {
 /// no-op `free` depends on: [`crate::os::free`] calls it (only) on platforms
 /// where `prim::FREE_RETURNS_MEMORY` is false, at the moment a segment or
 /// huge block is released. Without it every such release strands its whole
-/// mapping — v1.1.4 leaked one 32 MiB segment per >16 MiB alloc/free cycle on
+/// mapping; v1.1.4 leaked one 32 MiB segment per >16 MiB alloc/free cycle on
 /// wasm this way.
 ///
 /// The block becomes `size / SEGMENT_SIZE` chunks, all free, all pre-marked
-/// dirty (they held live data; a future tenant must not treat them as zero —
+/// dirty (they held live data; a future tenant must not treat them as zero;
 /// the same rule [`manage_os_memory_ex`] applies to adopted host memory).
 ///
 /// **Coalescing:** consecutive `memory.grow` reservations are address-
 /// contiguous, so a freed block usually lands exactly at the end of a
-/// previously adopted arena. When it does — and the arena is ours,
-/// non-exclusive, and has bitmap headroom — the arena is EXTENDED in place
+/// previously adopted arena. When it does; and the arena is ours,
+/// non-exclusive, and has bitmap headroom; the arena is EXTENDED in place
 /// rather than a new one registered: the new chunks' dirty bits are published
 /// before the enlarged `chunks`/`size` counts (`Release`/`Acquire`), so a
 /// scanner never sees a chunk whose state it cannot trust. Extension is what
@@ -848,8 +848,8 @@ pub(crate) fn chunk_free_state(p: *mut u8, state: ChunkState) -> bool {
 /// footprint, instead of one slot per 32 MiB forever.
 ///
 /// Returns the arena id (existing on extension, fresh on registration), or
-/// `None` for a block this module cannot recycle — not chunk-aligned, not a
-/// whole number of chunks, or the table is full — in which case the caller
+/// `None` for a block this module cannot recycle; not chunk-aligned, not a
+/// whole number of chunks, or the table is full; in which case the caller
 /// falls through to `prim::free` and, on a no-return platform, the block is
 /// lost (which is why [`crate::os::alloc_aligned`] rounds segment-aligned
 /// requests up to whole chunks there).
@@ -929,7 +929,7 @@ pub(crate) mod adopt_tests {
     use super::*;
 
     /// One lock for all adoption tests. They are the only adopters on native
-    /// (adoption runs on wasm), but their OS blocks can be ADJACENT — on
+    /// (adoption runs on wasm), but their OS blocks can be ADJACENT; on
     /// Windows, VirtualAlloc handed two concurrently-running tests
     /// contiguous reservations, the second test's adoption coalesced into
     /// the first test's arena exactly as designed, and the first test's
@@ -967,7 +967,7 @@ pub(crate) mod adopt_tests {
     }
 
     /// The wasm leak, replayed natively: a chunk-granular OS block is
-    /// adopted, and the SAME memory comes back from chunk_alloc — restricted
+    /// adopted, and the SAME memory comes back from chunk_alloc; restricted
     /// to the adopted arena's id, tolerating extra chunks in case this block
     /// coalesced into an earlier test's arena.
     #[test]
@@ -1000,8 +1000,8 @@ pub(crate) mod adopt_tests {
         // process lifetime, which is the adoption contract.
     }
 
-    /// A block that lands exactly at an adopted arena's end EXTENDS it —
-    /// same id, larger live area — because on wasm consecutive `memory.grow`
+    /// A block that lands exactly at an adopted arena's end EXTENDS it;
+    /// same id, larger live area; because on wasm consecutive `memory.grow`
     /// blocks are contiguous and one growing arena is what keeps the fixed
     /// MAX_ARENAS table from filling.
     #[test]
@@ -1014,8 +1014,8 @@ pub(crate) mod adopt_tests {
         let mid = unsafe { b.ptr.add(SEGMENT_SIZE) };
         let second = adopt_os_block(mid, 2 * SEGMENT_SIZE).expect("adjacent block");
         // The arena ending at `mid` is unique (regions never overlap), so
-        // wherever the first chunk landed — a fresh arena, or coalesced into
-        // an earlier test's — the second adoption must land in that same one.
+        // wherever the first chunk landed; a fresh arena, or coalesced into
+        // an earlier test's; the second adoption must land in that same one.
         assert_eq!(
             first, second,
             "adjacent block registered a new arena instead of extending"

@@ -6,7 +6,7 @@
 //! SAME memory to two owners. That is silent heap corruption, and it is the
 //! precise failure this allocator exists to prevent.
 //!
-//! Testing an abort needs a child process — the abort kills whoever runs it —
+//! Testing an abort needs a child process; the abort kills whoever runs it;
 //! so the test re-executes its own binary with a marker variable set.
 
 use std::process::Command;
@@ -19,19 +19,19 @@ fn child_double_free() -> ! {
     assert!(!p.is_null(), "child: malloc failed");
     // SAFETY: p is live and ours.
     unsafe { rusty_alloc::alloc::free(p) };
-    // SAFETY: DELIBERATELY WRONG — this is the bug under test. The allocator
+    // SAFETY: DELIBERATELY WRONG; this is the bug under test. The allocator
     // must abort here rather than return.
     unsafe { rusty_alloc::alloc::free(p) };
     // If we get here the detection did not fire. Exit with a code the parent
     // can distinguish from an abort.
-    eprintln!("child: second free RETURNED — double free was not detected");
+    eprintln!("child: second free RETURNED; double free was not detected");
     std::process::exit(97);
 }
 
 // Miri cannot run this: it needs `current_exe()` (a `readlink`, blocked by
 // Miri's isolation) and a child process, which Miri cannot spawn at all. The
-// detection it covers is plain integer arithmetic — nothing Miri would have
-// checked — so skipping costs no coverage.
+// detection it covers is plain integer arithmetic; nothing Miri would have
+// checked; so skipping costs no coverage.
 #[cfg_attr(miri, ignore)]
 #[test]
 fn double_free_aborts_instead_of_corrupting() {
@@ -50,7 +50,7 @@ fn double_free_aborts_instead_of_corrupting() {
 
     assert!(
         !out.status.success(),
-        "child exited successfully — a double free was accepted silently"
+        "child exited successfully; a double free was accepted silently"
     );
     assert_ne!(
         out.status.code(),
@@ -212,7 +212,7 @@ fn large_double_free_aborts() {
         assert!(!p.is_null(), "child: malloc failed");
         // SAFETY: p is live and ours.
         unsafe { rusty_alloc::alloc::free(p) };
-        // SAFETY: DELIBERATELY WRONG — the bug under test.
+        // SAFETY: DELIBERATELY WRONG; the bug under test.
         unsafe { rusty_alloc::alloc::free(p) };
         eprintln!("child: second free of a large block RETURNED");
         std::process::exit(97);

@@ -1,8 +1,8 @@
 //! H-28: the invariants this allocator DOCUMENTS, expressed as properties
 //! over generated inputs rather than a handful of examples.
 //!
-//! Every property here is a claim the crate makes in prose somewhere — the
-//! README, a doc comment, or the threat model — so a failure is a broken
+//! Every property here is a claim the crate makes in prose somewhere; the
+//! README, a doc comment, or the threat model; so a failure is a broken
 //! promise, not a surprising-but-legal result. They are cheap (no timing, no
 //! noise floor) and deterministic given the seed proptest prints on failure.
 
@@ -10,7 +10,7 @@ use proptest::prelude::*;
 use rusty_alloc::alloc;
 
 /// Proptest's default config writes a `.proptest-regressions` file, which
-/// needs `getcwd` — an operation Miri's isolation denies, and the only reason
+/// needs `getcwd`; an operation Miri's isolation denies, and the only reason
 /// these properties could not run under Miri at all. Turning persistence off
 /// lets the WHOLE suite run interpreted (a property checked by Miri is worth
 /// far more than one skipped there), and under Miri the case count drops
@@ -55,7 +55,7 @@ proptest! {
     }
 
     /// `zalloc` promises zero across the FULL usable extent, not merely the
-    /// requested prefix — the invariant `rezalloc`'s zero-preservation rests
+    /// requested prefix; the invariant `rezalloc`'s zero-preservation rests
     /// on. Writing a pattern first makes a recycled block the likely case.
     #[test]
     fn zalloc_is_zero_across_the_whole_usable_extent(size in 1usize..200_000) {
@@ -96,7 +96,7 @@ proptest! {
         }
     }
 
-    /// `realloc` preserves `min(old, new)` bytes — across a move as well as
+    /// `realloc` preserves `min(old, new)` bytes; across a move as well as
     /// in place, which is why the sizes are generated independently.
     #[test]
     fn realloc_preserves_the_prefix(old in 1usize..80_000, new in 1usize..80_000) {
@@ -150,7 +150,7 @@ proptest! {
         }
     }
 
-    /// `good_size` must be idempotent and never shrink a request — it is the
+    /// `good_size` must be idempotent and never shrink a request; it is the
     /// function G2 pins against the C oracle's bin geometry.
     #[test]
     fn good_size_is_idempotent_and_never_shrinks(size in 0usize..2_000_000) {

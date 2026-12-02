@@ -11,14 +11,14 @@
 //!   `os::free` handing every such block to `arena::adopt_os_block` BEFORE the
 //!   no-op is reached, which turns the arena into the free list this platform
 //!   otherwise lacks. (An earlier version of this comment attributed that role
-//!   to a "segment cache" — no such cache exists in this remake, upstream v2
+//!   to a "segment cache"; no such cache exists in this remake, upstream v2
 //!   deleted it when arenas replaced it, and with arenas also disabled on wasm
 //!   the no-op stranded one whole 32 MiB segment per large alloc/free cycle.
 //!   The doc asserted a recycling layer the code did not have.)
 //! - **Alignment costs a one-time pad.** `memory.grow` returns 64 KiB-aligned
 //!   memory, but a segment needs `SEGMENT_SIZE` (32 MiB) alignment. We read the
 //!   current end of memory, grow by `pad + size`, and hand back the aligned
-//!   base — so only the padding is lost, and only ONCE: a 32 MiB-aligned
+//!   base; so only the padding is lost, and only ONCE: a 32 MiB-aligned
 //!   32 MiB request leaves the end of memory 32 MiB-aligned, so every
 //!   subsequent segment needs no pad at all.
 //! - **There is no page protection.** [`protect`] returns an error rather than
@@ -30,7 +30,7 @@
 //!   therefore degenerate to purge-ordering; nothing depends on real duration.
 //! - **Single-threaded.** Without the atomics+threads proposal there is exactly
 //!   one thread, so the thread id is a constant and TLS is a plain static
-//!   table. Thread-exit destructors never fire — there is no thread exit.
+//!   table. Thread-exit destructors never fire; there is no thread exit.
 
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -39,7 +39,7 @@ use super::{Alloc, MemConfig, PrimError, TlsDtor, align_up};
 
 /// A wasm page is 64 KiB, fixed by the spec.
 const WASM_PAGE: usize = 65536;
-/// Synthetic error code — wasm surfaces no errno, so any non-zero sentinel
+/// Synthetic error code; wasm surfaces no errno, so any non-zero sentinel
 /// does; this one just needs to be distinct from the mock backend's.
 const WERR: PrimError = 0xBEEF;
 
@@ -96,7 +96,7 @@ pub(super) unsafe fn alloc(
     })
 }
 
-/// No-op: wasm linear memory cannot shrink. The range stays mapped — and is
+/// No-op: wasm linear memory cannot shrink. The range stays mapped; and is
 /// NOT recycled here: recycling happens one layer up, where `os::free` adopts
 /// the block into the arena (`arena::adopt_os_block`) before this no-op is
 /// ever reached (`prim::FREE_RETURNS_MEMORY == false` is the switch). A block

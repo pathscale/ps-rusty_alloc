@@ -4,7 +4,7 @@
 //! `free` masks a pointer to its 32 MiB segment base and reads `slice_offset`
 //! out of it. For a pointer this allocator returned that is correct by
 //! construction; for a pointer belonging to something else it reads whatever
-//! sits at that address and follows it — the mechanism behind the
+//! sits at that address and follows it; the mechanism behind the
 //! mixed-allocator crashes this project has already documented. The guard
 //! (`debug_foreign_pointer_guard`) catches that in debug and `debug_checks`
 //! builds by asking the global segment map whether the address is inside a
@@ -13,7 +13,7 @@
 //! **This test exists because a gate nobody has watched fail is not a gate.**
 //! The suite passing merely shows the guard produces no FALSE POSITIVES; only
 //! this shows it produces a true positive. The guard is a `debug_assert!`, so
-//! tripping it panics — and a panic that unwinds through the allocator is not
+//! tripping it panics; and a panic that unwinds through the allocator is not
 //! something to do in-process, so the check runs in a CHILD (the same shape
 //! `double_free.rs` uses for its abort).
 
@@ -23,7 +23,7 @@ const MARKER: &str = "RUSTY_ALLOC_FOREIGN_FREE_CHILD";
 
 /// The child: hand `free` an address the allocator never returned.
 ///
-/// A static's address is ideal — it is a real, readable, mapped address (so
+/// A static's address is ideal; it is a real, readable, mapped address (so
 /// the failure mode under test is "wrong metadata", not "segfault on the
 /// mask"), and it is guaranteed never to lie inside a segment we allocated.
 fn child_foreign_free() -> ! {
@@ -31,7 +31,7 @@ fn child_foreign_free() -> ! {
     let foreign = (&raw const NOT_OURS).cast::<u8>().cast_mut();
 
     // Allocate something first so the allocator is fully initialised and the
-    // segment map is populated — otherwise an empty map would make this pass
+    // segment map is populated; otherwise an empty map would make this pass
     // for the wrong reason.
     let real = rusty_alloc::alloc::malloc(128);
     assert!(!real.is_null(), "child: malloc failed");
@@ -73,7 +73,7 @@ fn foreign_pointer_is_rejected_in_debug_builds() {
     // under "---- <test> stdout ----", so the assertion message lands on the
     // child's STDOUT even though a bare panic would go to stderr. Reading only
     // stderr made this test report "died for an unrelated reason" while the
-    // guard was in fact working perfectly — the instrument was wrong, not the
+    // guard was in fact working perfectly; the instrument was wrong, not the
     // code under test.
     let combined = format!(
         "{}{}",
@@ -88,7 +88,7 @@ fn foreign_pointer_is_rejected_in_debug_builds() {
     );
     assert!(
         combined.contains("never returned"),
-        "child died, but not on the foreign-pointer assertion — the test may be \
+        "child died, but not on the foreign-pointer assertion; the test may be \
          measuring an unrelated failure.\n{combined}"
     );
 }

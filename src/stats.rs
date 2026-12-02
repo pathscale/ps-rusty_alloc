@@ -28,7 +28,7 @@ pub fn commit_failures() -> usize {
     COMMIT_FAILURES.load(Ordering::Relaxed)
 }
 
-/// Sum the counters of every registered heap (`mi_stats_merge` semantics —
+/// Sum the counters of every registered heap (`mi_stats_merge` semantics;
 /// our counters are always per-heap, so the merged view is computed on read).
 pub fn merged() -> Stats {
     let mut total = Stats::new();

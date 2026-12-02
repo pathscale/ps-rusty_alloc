@@ -1,10 +1,10 @@
 //! Global segment map (mirrors upstream `segment-map.c`): one bit per 32 MiB
-//! address window, answering "does this pointer lie in memory we own?" —
+//! address window, answering "does this pointer lie in memory we own?";
 //! `mi_is_in_heap_region`, and the `debug_checks` foreign-free guard.
 //!
 //! 48-bit user VA / 32 MiB windows → 2²³ bits = 1 MiB of BSS (zero-init,
 //! touched sparsely). Addresses above 2⁴⁸ (LA57) are conservatively reported
-//! as NOT ours — a false negative for `is_in_heap_region`, never a false
+//! as NOT ours; a false negative for `is_in_heap_region`, never a false
 //! positive.
 
 // Three representations, and each compiles the other two out rather than
@@ -24,7 +24,7 @@ use crate::types::SEGMENT_SIZE;
 ///
 /// 48 is the x86-64 / aarch64 user-VA limit. On a 32-bit target the whole
 /// address space is 32 bits, and spanning 48 would size the table for memory
-/// that cannot exist — 65,536x too large. Derived rather than written down
+/// that cannot exist; 65,536x too large. Derived rather than written down
 /// (P2 of `docs/plans/small-metal.md`).
 #[cfg(all(not(ra_small_profile), not(all(target_arch = "wasm32", not(miri)))))]
 const ADDR_BITS: usize = if usize::BITS == 64 {
@@ -34,7 +34,7 @@ const ADDR_BITS: usize = if usize::BITS == 64 {
 };
 
 /// `log2(SEGMENT_SIZE)`. This was a hardcoded `25` with a const assert pinning
-/// it; deriving it is what lets the geometry move at all — it and
+/// it; deriving it is what lets the geometry move at all; it and
 /// `slice_pool::SLICE_SHIFT` were the only two lines in the crate that refused
 /// a different `SEGMENT_SIZE`.
 const WINDOW_SHIFT: usize = SEGMENT_SIZE.trailing_zeros() as usize;
@@ -66,7 +66,7 @@ static HEADER_MAP: [AtomicU32; MAP_WORDS] = [const { AtomicU32::new(0) }; MAP_WO
 /// Small profile: an EXACT range table instead of a window bitmap.
 ///
 /// The bitmap's size is a function of the ADDRESS SPACE, not of the memory
-/// actually owned — 1 MiB of BSS at 48 bits, and *worse* as `SEGMENT_SIZE`
+/// actually owned; 1 MiB of BSS at 48 bits, and *worse* as `SEGMENT_SIZE`
 /// shrinks (a 64 KiB segment would want 2^32 bits). On a part with 512 KiB of
 /// SRAM that is not a tuning problem, it is a disqualifier, and it is
 /// independent of §2.1's geometry: parameterising the segment size alone makes
@@ -75,14 +75,14 @@ static HEADER_MAP: [AtomicU32; MAP_WORDS] = [const { AtomicU32::new(0) }; MAP_WO
 /// A chip owns a handful of segments carved from one region, so the exact set
 /// fits in a fixed array and `contains` is a short scan. Exactness matters:
 /// `contains` backs the `debug_checks` foreign-pointer guard, where a false
-/// negative aborts a legitimate free — so a truncated bitmap (which would
+/// negative aborts a legitimate free; so a truncated bitmap (which would
 /// merely under-report) is NOT an acceptable substitute here, even though the
 /// module's own doc permits false negatives for `is_in_heap_region`.
 #[cfg(all(ra_small_profile, not(all(target_arch = "wasm32", not(miri)))))]
 mod range_table {
     use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-    /// Live ranges tracked at once — 1 KiB of BSS, against the 1 MiB the
+    /// Live ranges tracked at once; 1 KiB of BSS, against the 1 MiB the
     /// bitmap costs. Each range is a whole segment or huge reservation, so at
     /// a 64 KiB segment this spans 4 MiB of registered memory, comfortably
     /// past any chip this profile targets (Janus firmwares declare 64–220 KiB
@@ -107,8 +107,8 @@ mod range_table {
     /// consumer.** `contains` backs two callers: `is_in_heap_region`, a
     /// diagnostic where a false positive merely misleads; and the
     /// `debug_checks` foreign-pointer guard, where a false NEGATIVE aborts a
-    /// legitimate free. Dropping a range silently — the first version of this
-    /// table — produced exactly that: three integration suites aborting inside
+    /// legitimate free. Dropping a range silently; the first version of this
+    /// table; produced exactly that: three integration suites aborting inside
     /// `free` on pointers the allocator had certainly returned.
     ///
     /// So once membership can no longer be decided, `contains` degrades
@@ -153,8 +153,8 @@ mod range_table {
             }
         }
         // Deliberately NOT a `debug_assert`: this is reachable in a VALID
-        // configuration — the host battery under this profile manages far more
-        // segments than any chip does — and an assertion should mean
+        // configuration; the host battery under this profile manages far more
+        // segments than any chip does; and an assertion should mean
         // "impossible", not "expected when you test it off-target". The latch
         // is the signal; [`overflowed`] is how a test reads it.
         OVERFLOWED.store(true, Ordering::Release);
@@ -210,12 +210,12 @@ mod range_table {
 /// On wasm, segments are 64 KiB-slice-aligned rather than
 /// SEGMENT_SIZE-aligned (F2, docs/plans/segment-tax.md): requiring 32 MiB
 /// bases on a platform whose memory can never be returned made every ragged
-/// reservation strand its tail forever — the segment tax. Slice-aligned
+/// reservation strand its tail forever; the segment tax. Slice-aligned
 /// bases mean `segment_of` can no longer mask; it asks this table instead.
 /// One entry per 64 KiB slice of the 4 GiB address space (256 KiB of BSS,
 /// wasm-only), holding `(base >> 16) + 1` so zero stays "no segment". Two
 /// segments may share a 32 MiB window here, which is also why the window
-/// bitmap above is not maintained on wasm — clearing a window on one
+/// bitmap above is not maintained on wasm; clearing a window on one
 /// segment's free would lie about its neighbour.
 #[cfg(all(target_arch = "wasm32", not(miri)))]
 mod base_table {

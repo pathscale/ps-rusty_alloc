@@ -1,4 +1,4 @@
-//! M6/M7 gates: first-class heaps, arenas, subprocs, options, stats — one
+//! M6/M7 gates: first-class heaps, arenas, subprocs, options, stats; one
 //! deterministic single-test process (counters are exact here).
 
 use rusty_alloc::init::{self, HeapBox};
@@ -89,7 +89,7 @@ fn heaps_arenas_subprocs_options() {
     //
     // Sized in CHUNKS, because chunks are what the arena's fixed bitmap counts.
     // As a flat `64 * 1024 * 1024` this read "two chunks" at the shipped 32 MiB
-    // geometry and "2048 chunks" at the small profile's 32 KiB one — past
+    // geometry and "2048 chunks" at the small profile's 32 KiB one; past
     // `arena::MAX_CHUNKS` (1024), so the reserve failed for a reason that had
     // nothing to do with what the test checks. Half a megabyte covers this
     // test's own largest allocation (200,000 bytes) with room over; the
@@ -137,7 +137,7 @@ fn heaps_arenas_subprocs_options() {
 
     // --- subprocs: isolation of abandonment --------------------------------
     // (native only: the miri mock's TLS destructors never fire, so thread
-    // exit does not abandon — documented prim/mock limitation)
+    // exit does not abandon; documented prim/mock limitation)
     if cfg!(miri) {
         return;
     }
@@ -177,7 +177,7 @@ fn heaps_arenas_subprocs_options() {
         "arena_reserve KiB scaling"
     );
     // DEBUG ONLY: `allocs` is fed by `Heap::stat_alloc`, which is
-    // `#[cfg(debug_assertions)]` because it sits on the hottest path — so in
+    // `#[cfg(debug_assertions)]` because it sits on the hottest path; so in
     // release it is never incremented and this assertion cannot pass. (Its
     // neighbours `large_allocs` / `realloc_in_place` are NOT gated, which is
     // why `spans.rs` is unaffected.) Second of two such sites; both were red
@@ -194,8 +194,8 @@ fn heaps_arenas_subprocs_options() {
 /// An exclusive-arena heap must take its HUGE blocks from that arena too.
 ///
 /// Found by P2 of `docs/plans/small-metal.md` (2026-09-07). `segment::huge_alloc`
-/// asked `arena::chunk_alloc_n(-1, ..)` — a hardcoded "any non-exclusive
-/// arena" — while `segment_alloc` next to it correctly passed the owning
+/// asked `arena::chunk_alloc_n(-1, ..)`; a hardcoded "any non-exclusive
+/// arena"; while `segment_alloc` next to it correctly passed the owning
 /// heap's `arena_id`. So a heap created with `create_heap(_, _, arena_id)`,
 /// whose entire purpose is that its memory comes from ONE region, silently
 /// served every allocation above `LARGE_OBJ_SIZE_MAX` from the default arena
@@ -205,8 +205,8 @@ fn heaps_arenas_subprocs_options() {
 /// `req_arena_id` and both call sites pass `heap->arena_id`
 /// (`oracle/mimalloc/src/segment.c:1671,1683`).
 ///
-/// The small profile is what exposed it — at a 64 KiB segment the huge path
-/// starts at 56 KiB, so an ordinary 100 KB allocation escaped — but the defect
+/// The small profile is what exposed it; at a 64 KiB segment the huge path
+/// starts at 56 KiB, so an ordinary 100 KB allocation escaped; but the defect
 /// is in the SHIPPED geometry too, and this test is written at that geometry
 /// deliberately: it needs one allocation past `LARGE_OBJ_SIZE_MAX` (32 MiB −
 /// 64 KiB), which any consumer of the exclusive-arena API can make.
@@ -244,7 +244,7 @@ fn exclusive_arena_confines_huge_allocations() {
             abase.addr(),
             abase.addr() + asize
         );
-        // Writable through its whole extent — confinement must not have cost
+        // Writable through its whole extent; confinement must not have cost
         // the block its backing.
         core::ptr::write_bytes(p, 0xC3, huge);
         assert_eq!(*p, 0xC3);
@@ -274,8 +274,8 @@ fn exclusive_arena_confines_huge_allocations() {
 /// The arena chunk bitmap must reach chunks past its FIRST word.
 ///
 /// Written 2026-09-07 (P3 of `docs/plans/small-metal.md`) because the bitmap's
-/// word type was narrowed from `u64` to `u32` — a 32-bit RISC-V / Xtensa target
-/// has no 64-bit atomic, and a bitmap's word width is a free choice — and the
+/// word type was narrowed from `u64` to `u32`; a 32-bit RISC-V / Xtensa target
+/// has no 64-bit atomic, and a bitmap's word width is a free choice; and the
 /// whole existing battery passed with the narrowing HALF applied: the element
 /// type had moved but four loop bounds still said `div_ceil(64)` and
 /// `(w + 1) * 64`.
@@ -300,7 +300,7 @@ fn arena_bitmap_reaches_past_its_first_word() {
     let want = CHUNKS * SEGMENT_SIZE;
     // At the shipped 32 MiB geometry that is ~1.06 GiB, eagerly committed
     // (`reserve_os_memory_ex` ignores `commit=false` in v1, a recorded
-    // divergence). Skip rather than fail where the box will not give it —
+    // divergence). Skip rather than fail where the box will not give it;
     // under the small profile the same test costs 2.1 MiB and always runs.
     let Ok(arena_id) = arena::reserve_os_memory_ex(want, true, false, true) else {
         eprintln!("skipped: could not reserve {want} bytes for a {CHUNKS}-chunk arena");
@@ -311,7 +311,7 @@ fn arena_bitmap_reaches_past_its_first_word() {
 
     let ha = init::create_heap(0, true, arena_id);
     // Exactly one chunk each. `LARGE_OBJ_SIZE_MAX` is the largest in-segment
-    // span — it fills a segment's whole usable region, so the next allocation
+    // span; it fills a segment's whole usable region, so the next allocation
     // must take a fresh chunk. (`+1` would be a HUGE block, and header + size
     // then spills into a SECOND chunk, which is what the first version of this
     // test got wrong: it failed at 16 of 33 for arithmetic reasons rather than
@@ -324,7 +324,7 @@ fn arena_bitmap_reaches_past_its_first_word() {
             let p = hmalloc(ha, one_chunk);
             assert!(
                 !p.is_null(),
-                "chunk {i} of {CHUNKS} refused — the bitmap scan stopped at word \
+                "chunk {i} of {CHUNKS} refused; the bitmap scan stopped at word \
                  {} of {}",
                 i / 32,
                 CHUNKS.div_ceil(32)
@@ -341,7 +341,7 @@ fn arena_bitmap_reaches_past_its_first_word() {
     }
 }
 
-/// A collect must reclaim a bin's LAST all-free page — at ANY level.
+/// A collect must reclaim a bin's LAST all-free page; at ANY level.
 ///
 /// Upstream's `mi_heap_page_collect` calls `_mi_page_free` whenever
 /// `mi_page_all_free(page)`, with the comment "this will free retired pages as
@@ -349,7 +349,7 @@ fn arena_bitmap_reaches_past_its_first_word() {
 /// the free path. Ours borrowed that exemption into `collect`, so no collect at
 /// any level could hand a size class's slice to a different class.
 ///
-/// Invisible at the shipped 32 MiB geometry — 512 slices per segment absorb one
+/// Invisible at the shipped 32 MiB geometry; 512 slices per segment absorb one
 /// cached page per class. At `ra_small_profile`'s 16 it is fatal, and P4d
 /// measured it on hardware: 512 B capacity decaying 168 -> 8 blocks and 45 % of
 /// a churn workload returning null while 61,440 bytes of the region sat free.
@@ -446,7 +446,7 @@ fn generic_collect_fires_on_its_own() {
 /// slice per class touched, so it only starves a heap when slices are scarce:
 /// 16 per segment here against 512 at the shipped geometry. The first version
 /// of this test used a 4-chunk arena without the gate and PASSED WITH THE FIX
-/// REMOVED — at 32 MiB segments, 48 cached pages cannot exhaust anything, so it
+/// REMOVED; at 32 MiB segments, 48 cached pages cannot exhaust anything, so it
 /// asserted nothing. Two 64 KiB segments give 30 usable slices, and 24 cached
 /// pages is most of them.
 #[cfg(ra_small_profile)]
@@ -495,7 +495,7 @@ fn generic_path_reclaims_before_returning_null() {
         // 192 is chosen against MEASURED arms, not guessed: with the
         // reclaim-and-retry this serves 240 blocks (all 30 usable slices), and
         // with it removed, 128. An earlier threshold of 64 sat below BOTH and
-        // so passed with the fix poisoned — the test asserted nothing.
+        // so passed with the fix poisoned; the test asserted nothing.
         assert!(
             served > 192,
             "a heap holding {touched} idle cached pages must reclaim them rather \

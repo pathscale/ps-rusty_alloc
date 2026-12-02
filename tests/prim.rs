@@ -1,5 +1,5 @@
 //! M1 gate: native integration tests of the prim/os layer (plan §8 M1).
-//! These exercise the REAL OS backend — they are skipped under miri, where
+//! These exercise the REAL OS backend; they are skipped under miri, where
 //! `tests/prim_miri.rs` runs the same shapes against the mock.
 
 #![cfg(not(miri))]
@@ -21,7 +21,7 @@ fn segment_aligned_alloc() {
         "segment alignment violated"
     );
     assert!(b.size >= 2 * 1024 * 1024);
-    // Touch first and last byte — the mapping must be real, writable memory.
+    // Touch first and last byte; the mapping must be real, writable memory.
     // SAFETY: b covers [ptr, ptr+size), committed above.
     unsafe {
         b.ptr.write(0xAB);
@@ -143,7 +143,7 @@ fn thread_ids_differ_and_clock_advances() {
     assert!(t1 > t0, "monotonic clock did not advance");
     assert!(
         t1 - t0 >= 1_000_000,
-        "10ms sleep advanced < 1ms — wrong clock scale?"
+        "10ms sleep advanced < 1ms; wrong clock scale?"
     );
 }
 

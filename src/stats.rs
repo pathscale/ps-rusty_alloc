@@ -52,6 +52,60 @@ pub fn merged() -> Stats {
     total
 }
 
+/// Sum live block bytes, page block capacity bytes, and live page count across
+/// every registered heap, returning `(used_bytes, capacity_bytes, pages)`. Walks
+/// each heap's normal and huge segments under the heap registry lock without
+/// allocating. This is a racy diagnostic snapshot: other threads may mutate
+/// their page counters concurrently while this runs.
+pub fn live_summary() -> (u64, u64, u64) {
+    let mut used_bytes = 0u64;
+    let mut capacity_bytes = 0u64;
+    let mut pages = 0u64;
+    crate::init::for_each_heap(&mut |h| {
+        let mut seg = h.segments;
+        while !seg.is_null() {
+            // SAFETY: registry lock held by `for_each_heap`; racy diagnostic
+            // snapshot of another thread's segment/page metadata.
+            unsafe {
+                let end = ((*seg).next_free_slice as usize).min(crate::types::SLICES_PER_SEGMENT);
+                let mut idx = crate::segment::HEADER_SLICES;
+                while idx < end {
+                    let slot: *const crate::page::Page = &raw const (*seg).pages[idx];
+                    let len = ((*slot).slice_count as usize).max(1);
+                    let bsize = (*slot).block_size as u64;
+                    if bsize != 0 {
+                        let used = (*slot).used as u64;
+                        let cap = ((*slot).reserved as u64).max(used);
+                        used_bytes = used_bytes.saturating_add(used.saturating_mul(bsize));
+                        capacity_bytes = capacity_bytes.saturating_add(cap.saturating_mul(bsize));
+                        pages = pages.saturating_add(1);
+                    }
+                    idx += len;
+                }
+                seg = (*seg).next;
+            }
+        }
+        let mut seg = h.huge_segments;
+        while !seg.is_null() {
+            // SAFETY: registry lock held by `for_each_heap`; racy diagnostic
+            // snapshot of another thread's huge segment metadata.
+            unsafe {
+                let pg: *const crate::page::Page = &raw const (*seg).pages[1];
+                let bsize = (*pg).block_size as u64;
+                let used = (*pg).used as u64;
+                if bsize != 0 && used != 0 {
+                    let cap = ((*pg).reserved as u64).max(used);
+                    used_bytes = used_bytes.saturating_add(used.saturating_mul(bsize));
+                    capacity_bytes = capacity_bytes.saturating_add(cap.saturating_mul(bsize));
+                    pages = pages.saturating_add(1);
+                }
+                seg = (*seg).next;
+            }
+        }
+    });
+    (used_bytes, capacity_bytes, pages)
+}
+
 /// `mi_stats_reset`: zero the CALLING thread's counters (per-heap model).
 pub fn reset() {
     // SAFETY: own heap.
